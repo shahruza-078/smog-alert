@@ -60,3 +60,21 @@ def test_nextday_due_only_when_labels_missing():
     assert not app.nextday_due(pd.Timestamp("2026-11-27 06:00"))
     db.fill_label("2026-11-26", 30.0)
     assert not app.nextday_due(pd.Timestamp("2026-11-27 08:00"))
+
+
+def test_page_hides_unposted_no_forecast_rows():
+    db.log_prediction({"target_date": "2026-11-28", "model_version": "none", "status": "no_forecast",
+                       "reason": "rehearsal"})
+    log_ok("2026-11-30")
+    page = app.render_page()
+    assert "2026-11-30" in page and "rehearsal" not in page
+    assert "2026-11-28" not in page                     # unposted no_forecast is not shown
+    db.mark_posted("2026-11-28", "none")
+    assert "2026-11-28" in app.render_page()            # once it was posted, subscribers saw it
+
+
+def test_status_comes_from_database_not_memory():
+    log_ok("2026-11-30")
+    db.fill_label("2026-11-30", 31.0)
+    page = app.render_page()
+    assert "Last real value filled in: 20" in page      # a timestamp, not "None"

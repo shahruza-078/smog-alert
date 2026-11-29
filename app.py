@@ -59,7 +59,10 @@ def accuracy() -> dict:
 def render_page() -> str:
     e = html.escape
     preds = db.get_predictions()
-    rows = preds.sort_values("target_date", ascending=False).head(14)
+    # show only what subscribers could have seen: real forecasts, and no-forecast notices that were posted.
+    # Unposted no_forecast rows (rehearsals, or replaced later by a real forecast) are internal noise.
+    shown = preds[(preds["status"] == "ok") | preds["posted_at"].notna()]
+    rows = shown.sort_values(["target_date", "time"], ascending=False).head(14)
     latest = rows[rows["status"] == "ok"].head(1)
     parts = ["<h1>Tashkent PM2.5 forecast</h1>"]
     if len(latest):
@@ -94,10 +97,13 @@ def render_page() -> str:
 
     parts.append("<h2>Service status</h2>")
     posted = preds[preds["posted_at"].notna()]
-    parts.append(f"<p>Last post to the channel: {e(str(posted['posted_at'].max())) if len(posted) else 'none yet'}.<br>"
-                 f"No-forecast days: {int((preds['status'] == 'no_forecast').sum())}.<br>"
-                 f"Last evening job: {e(str(STATE['last_evening']))}.<br>"
-                 f"Last next-day job: {e(str(STATE['last_nextday']))}.</p>")
+    labeled = preds[preds["label_time"].notna()]
+    no_fc = posted[posted["status"] == "no_forecast"]
+    none = "none yet"
+    parts.append(f"<p>Last post to the channel: {e(str(posted['posted_at'].max())) if len(posted) else none}.<br>"
+                 f"Last forecast made: {e(str(preds['time'].max())) if len(preds) else none}.<br>"
+                 f"Last real value filled in: {e(str(labeled['label_time'].max())) if len(labeled) else none}.<br>"
+                 f"Days we posted &ldquo;no forecast&rdquo;: {len(no_fc)}.</p>")
 
     parts.append("<h2>What we store</h2><p>This service stores only air-quality and weather numbers, "
                  "our forecasts and the real values. We do not collect or store anything about "
