@@ -2,6 +2,7 @@
 
     python train.py                          # cross-validation, writes the experiment log
     python train.py --save                   # also saves models/model_v0.joblib + .json
+    python train.py --all-sets               # week 11: compare feature sets (base, trend, trend_weather)
     python train.py --why "tried X"          # your reason goes into logs/experiment_log.csv
 
 Rules enforced here
@@ -45,6 +46,10 @@ LOGS_DIR = config.ROOT / "logs"
 N_SPLITS = 5
 CV_GAP = 7          # rows skipped between a training fold and its validation fold
 MIN_ROWS = 100
+FEATURE_SET_WHY = {
+    "trend": "Worksheet guess: sudden changes in PM2.5 are missed. Added trend features (today vs yesterday, last 3h vs today, today vs 7-day mean)",
+    "trend_weather": "Worksheet guess: weather changes clear or trap the air. Added trend features plus day-to-day change of temperature, pressure and wind",
+}
 LOG_COLUMNS = ["#", "Date", "What changed", "Why we tried it", "CV score", "Kept?"]
 
 
@@ -136,21 +141,27 @@ def _git_commit():
 
 # ------------------------------------------------------------------------- the run
 def run(daily, models_dir=MODELS_DIR, logs_dir=LOGS_DIR, version=0, model_name="persistence",
-        threshold=None, why="", save=False, echo=print):
+        threshold=None, why="", save=False, echo=print, feature_set="base"):
     thr = config.UNHEALTHY_THRESHOLD if threshold is None else float(threshold)
     models_dir, logs_dir = Path(models_dir), Path(logs_dir)
     logs_dir.mkdir(parents=True, exist_ok=True)
 
+    if feature_set not in features.FEATURE_SETS:
+        sys.exit(f"Unknown feature set '{feature_set}'. Choose one of: {', '.join(features.FEATURE_SETS)}")
     train = data_sources.load_train(daily)                 # TRAIN ROWS ONLY
-    X, y_reg, y_clf = features.make_dataset(train, thr)
+    X_all, y_reg, y_clf = features.make_dataset(train, thr)
+    X = X_all[features.FEATURE_SETS[feature_set]]
     if len(X) < MIN_ROWS:
         sys.exit(f"Only {len(X)} usable training days (need {MIN_ROWS}). Load more history first.")
     pipes = candidate_pipelines()
+    if feature_set != "base":                  # features cannot change dummy or persistence
+        pipes = {k: v for k, v in pipes.items() if k in ("persistence", "linear_regression")}
     if model_name not in pipes:
         sys.exit(f"Unknown model '{model_name}'. Choose one of: {', '.join(pipes)}")
 
     echo(f"Training rows: {len(X)} ({X.index.min().date()} .. {X.index.max().date()}); "
          f"the test part ({config.TEST_START_DATE} onwards) is not touched.")
+    echo(f"Feature set '{feature_set}': {X.shape[1]} features.")
     echo(f"Unhealthy threshold {thr:g} ug/m3: {y_clf.mean():.0%} of training days are unhealthy.")
 
     results, oof = cv_evaluate(X, y_reg, y_clf, pipes, thr)
@@ -174,17 +185,23 @@ def run(daily, models_dir=MODELS_DIR, logs_dir=LOGS_DIR, version=0, model_name="
         rec = "n/a" if r["recall"] is None else f"{r['recall']:.2f}"
         pre = "n/a" if r["precision"] is None else f"{r['precision']:.2f}"
         reason, kept = notes[name]
-        log_run(logs_dir / "experiment_log.csv", f"{name} ({N_SPLITS}-fold time CV, threshold {thr:g})",
+        tag_set = "" if feature_set == "base" else f" [{feature_set}]"
+        if feature_set != "base":
+            reason = FEATURE_SET_WHY[feature_set] if name == "linear_regression" else "Same reference, for comparison"
+            kept = "Decide: compare with base" if name == "linear_regression" else "Yes (reference)"
+        log_run(logs_dir / "experiment_log.csv", f"{name}{tag_set} ({N_SPLITS}-fold time CV, threshold {thr:g})",
                 why or reason, f"MAE {r['mae']:.2f} +/- {r['mae_std']:.2f}; recall {rec}; precision {pre}", kept)
 
-    oof.to_csv(logs_dir / f"oof_v{version}.csv", index_label="date")
-    write_error_worksheet(logs_dir / "error_worksheet_1_candidates.csv", X, oof)
-    echo(f"\nLogged to {logs_dir / 'experiment_log.csv'} and wrote the 20 worst persistence forecasts to "
-         f"error_worksheet_1_candidates.csv (fill in the `cause` column).")
+    oof.to_csv(logs_dir / f"oof_{feature_set}.csv", index_label="date")
+    echo(f"\nLogged to {logs_dir / 'experiment_log.csv'}.")
+    if feature_set == "base":
+        write_error_worksheet(logs_dir / "error_worksheet_1_candidates.csv", X, oof)
+        echo("Wrote the 20 worst persistence forecasts to error_worksheet_1_candidates.csv. "
+             "Next: python error_analysis.py")
     if results["linear_regression"]["mae"] >= mae_best_ref:
         echo("NOTE: persistence is at least as good as linear regression. That is allowed - report it honestly.")
 
-    summary = {"results": results, "n_rows": len(X), "threshold": thr}
+    summary = {"results": results, "n_rows": len(X), "threshold": thr, "feature_set": feature_set}
     if not save:
         echo("\nNothing saved. Run with --save to write the model files.")
         return summary
@@ -203,6 +220,7 @@ def run(daily, models_dir=MODELS_DIR, logs_dir=LOGS_DIR, version=0, model_name="
         "created_at": datetime.now(ZoneInfo(config.TIMEZONE)).isoformat(timespec="seconds"),
         "git_commit": _git_commit(),
         "model": model_name,
+        "feature_set": feature_set,
         "train_date_range": [str(X.index.min().date()), str(X.index.max().date())],
         "n_rows": int(len(X)),
         "features": list(X.columns),
@@ -242,9 +260,20 @@ def main():
     ap.add_argument("--threshold", type=float, default=None, help="default: config.UNHEALTHY_THRESHOLD")
     ap.add_argument("--why", default="", help="why you are running this (goes into the experiment log)")
     ap.add_argument("--save", action="store_true", help="write models/model_vN.joblib and .json")
+    ap.add_argument("--feature-set", default="base", choices=list(features.FEATURE_SETS),
+                    help="which inputs to use (week 11: base, trend, trend_weather)")
+    ap.add_argument("--all-sets", action="store_true", help="run every feature set one after another (no saving)")
     a = ap.parse_args()
-    run(load_daily(a.source), version=a.version, model_name=a.model,
-        threshold=a.threshold, why=a.why, save=a.save)
+    daily = load_daily(a.source)
+    if a.all_sets:
+        if a.save:
+            sys.exit("--all-sets cannot be combined with --save. Save one chosen set with --feature-set.")
+        for fs in features.FEATURE_SETS:
+            print(f"\n===== feature set: {fs} =====")
+            run(daily, version=a.version, model_name=a.model, threshold=a.threshold, why=a.why, feature_set=fs)
+        return
+    run(daily, version=a.version, model_name=a.model, threshold=a.threshold, why=a.why,
+        save=a.save, feature_set=a.feature_set)
 
 
 if __name__ == "__main__":

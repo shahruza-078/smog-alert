@@ -27,6 +27,25 @@ FEATURE_COLUMNS = [
     "doy_sin", "doy_cos",                                    # season (day of year), as a circle
 ]
 
+# Week 11 candidates. Each one is a guess about what the error worksheet might show.
+# They are only used when you ask for them (train.py --feature-set ...). Model v0 does not use them.
+TREND_FEATURES = [
+    "pm25_trend",        # pm25_today minus yesterday's full-day mean: is the air getting worse?
+    "pm25_evening_gap",  # pm25_last3h minus pm25_today: is it rising right now?
+    "pm25_vs_week",      # pm25_today minus the 7-day mean: is today unusual?
+]
+WEATHER_CHANGE_FEATURES = [
+    "temp_change",       # temp_today minus the same value yesterday
+    "pressure_change",   # pressure_today minus yesterday (a front moving in or out)
+    "wind_change",       # wind_today minus yesterday (wind clears the air)
+]
+ALL_FEATURE_COLUMNS = FEATURE_COLUMNS + TREND_FEATURES + WEATHER_CHANGE_FEATURES
+FEATURE_SETS = {
+    "base": FEATURE_COLUMNS,
+    "trend": FEATURE_COLUMNS + TREND_FEATURES,
+    "trend_weather": ALL_FEATURE_COLUMNS,
+}
+
 
 def _continuous(daily_df):
     """One row for EVERY calendar day, sorted. A missing day becomes an all-NaN row, so
@@ -42,7 +61,8 @@ def _continuous(daily_df):
 
 
 def build_features(daily_df):
-    """DataFrame indexed by date D with the columns FEATURE_COLUMNS (NaN where unknown)."""
+    """DataFrame indexed by date D with ALL_FEATURE_COLUMNS (NaN where unknown).
+    A model uses the subset named in its bundle["features"]."""
     d = _continuous(daily_df)
     full = d["pm25_full"]                        # NaN unless the day was complete
     X = pd.DataFrame(index=d.index)
@@ -54,12 +74,20 @@ def build_features(daily_df):
     X["pm25_mean3"] = previous.rolling(3, min_periods=2).mean()
     X["pm25_mean7"] = previous.rolling(7, min_periods=4).mean()
 
+    # week 11 candidates (all use only today's pre-cutoff values and earlier days)
+    X["pm25_trend"] = X["pm25_today"] - X["pm25_lag1"]
+    X["pm25_evening_gap"] = X["pm25_last3h"] - X["pm25_today"]
+    X["pm25_vs_week"] = X["pm25_today"] - X["pm25_mean7"]
+    X["temp_change"] = d["temp_today"] - d["temp_today"].shift(1)
+    X["pressure_change"] = d["pressure_today"] - d["pressure_today"].shift(1)
+    X["wind_change"] = d["wind_today"] - d["wind_today"].shift(1)
+
     dow = X.index.dayofweek.to_numpy()
     doy = X.index.dayofyear.to_numpy()
     X["dow_sin"], X["dow_cos"] = np.sin(2 * np.pi * dow / 7), np.cos(2 * np.pi * dow / 7)
     X["doy_sin"], X["doy_cos"] = np.sin(2 * np.pi * doy / 365.25), np.cos(2 * np.pi * doy / 365.25)
     X.index.name = "date"
-    return X[FEATURE_COLUMNS]
+    return X[ALL_FEATURE_COLUMNS]
 
 
 def make_targets(daily_df, threshold=None):
@@ -75,12 +103,14 @@ def make_targets(daily_df, threshold=None):
     return y_reg.rename("y_reg"), y_clf.rename("y_clf")
 
 
-def make_dataset(daily_df, threshold=None):
-    """Usable training rows only: the evening data of D was reliable AND the label of D+1 is known."""
+def make_dataset(daily_df, threshold=None, columns=None):
+    """Usable training rows only: the evening data of D was reliable AND the label of D+1 is known.
+    columns: which features to return (default: all of them)."""
     d = _continuous(daily_df)
     X = build_features(daily_df)
     y_reg, y_clf = make_targets(daily_df, threshold)
     usable = (d["is_reliable"].fillna(0) == 1) & y_reg.notna()
+    X = X if columns is None else X[list(columns)]
     return X[usable], y_reg[usable], y_clf[usable].astype(int)
 
 

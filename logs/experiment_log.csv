@@ -3,3 +3,10 @@
 2,2026-11-27 07:42,"persistence (5-fold time CV, threshold 25)",The smart baseline to beat: tomorrow = today,MAE 4.42 +/- 0.94; recall 0.52; precision 0.62,Yes (reference)
 3,2026-11-27 07:42,"linear_regression (5-fold time CV, threshold 25)","First course model, all features",MAE 3.64 +/- 0.76; recall 0.64; precision 0.66,Yes
 4,2026-11-27 07:42,Saved model_v0 (persistence),Baseline served by the app in week 11,CV MAE 4.42,Yes
+5,2026-11-30 02:15,"dummy_median (5-fold time CV, threshold 25)",Reference point (always guess the median),MAE 6.17 +/- 2.01; recall 0.00; precision n/a,Yes (reference)
+6,2026-11-30 02:15,"persistence (5-fold time CV, threshold 25)",The smart baseline to beat: tomorrow = today,MAE 4.42 +/- 0.94; recall 0.52; precision 0.62,Yes (reference)
+7,2026-11-30 02:15,"linear_regression (5-fold time CV, threshold 25)","First course model, all features",MAE 3.64 +/- 0.76; recall 0.64; precision 0.66,Yes
+8,2026-11-30 02:15,"persistence [trend] (5-fold time CV, threshold 25)","Same reference, for comparison",MAE 4.42 +/- 0.94; recall 0.52; precision 0.62,Yes (reference)
+9,2026-11-30 02:15,"linear_regression [trend] (5-fold time CV, threshold 25)","Worksheet guess: sudden changes in PM2.5 are missed. Added trend features (today vs yesterday, last 3h vs today, today vs 7-day mean)",MAE 3.69 +/- 0.80; recall 0.64; precision 0.64,Decide: compare with base
+10,2026-11-30 02:15,"persistence [trend_weather] (5-fold time CV, threshold 25)","Same reference, for comparison",MAE 4.42 +/- 0.94; recall 0.52; precision 0.62,Yes (reference)
+11,2026-11-30 02:15,"linear_regression [trend_weather] (5-fold time CV, threshold 25)","Worksheet guess: weather changes clear or trap the air. Added trend features plus day-to-day change of temperature, pressure and wind",MAE 3.71 +/- 0.85; recall 0.66; precision 0.65,Decide: compare with base

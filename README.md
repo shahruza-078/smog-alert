@@ -14,6 +14,9 @@ Data: [Open-Meteo](https://open-meteo.com/) (air quality and weather). PM2.5 her
     python data_sources.py --to-db     # download history, write data/*.csv, fill the database
     python train.py                    # cross-validate the baselines (train data only), update the log
     python train.py --save             # also save models/model_v0.joblib + .json
+    python train.py --all-sets         # week 11: compare feature sets (base, trend, trend_weather)
+    python error_analysis.py --kmeans 4   # week 11: worst-20 worksheet, error structure, regimes
+    python check_same_answer.py        # does the model repeat what the bot logged?
     python -m pytest -q                # offline tests
 
 ## Files
@@ -26,9 +29,11 @@ Data: [Open-Meteo](https://open-meteo.com/) (air quality and weather). PM2.5 her
 | `features.py` | A | model inputs (lags, rolling means, season) and next-day targets |
 | `ml/baselines.py` | A | `PersistenceRegressor` (tomorrow = today) |
 | `train.py` | A | time-ordered CV of the baselines, experiment log, saves model v0 |
+| `error_analysis.py` | A | week 11: error structure, worst-20 worksheet with suggested causes, k-means regimes |
+| `check_same_answer.py` | A | replays logged forecasts and compares with what the bot logged |
 | `predict.py` | A | `load_model()` and `predict_tomorrow()`, called by B's jobs |
 | `logs/experiment_log.csv` | A | every training run, including failures. Never delete rows |
-| `tests/test_data.py`, `tests/test_ml.py` | A | data and ML tests (no internet needed) |
+| `tests/test_data.py`, `tests/test_ml.py`, `tests/test_week11.py` | A | data and ML tests (no internet needed) |
 | `docs/CONTRACTS.md` | A + B | what we agreed so our parts fit |
 | `docs/data_plan.md` | A | week 9 data plan |
 | `docs/WEEK9_B_TASKS.md` | B | week 9 tasks for the service side |
