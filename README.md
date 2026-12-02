@@ -11,7 +11,7 @@ Data: [Open-Meteo](https://open-meteo.com/) (air quality and weather). PM2.5 her
 
     py -3.12 -m venv venv
     venv\Scripts\Activate.ps1          (PowerShell)   or   venv\Scripts\activate   (Command Prompt)
-    pip install -r requirements.txt
+    pip install -r requirements-dev.txt
     python data_sources.py --to-db     # download history, write data/*.csv, fill the database
     python train.py                    # cross-validate the baselines (train data only), update the log
     python train.py --save             # also save models/model_v0.joblib + .json
@@ -40,13 +40,20 @@ Data: [Open-Meteo](https://open-meteo.com/) (air quality and weather). PM2.5 her
 | `app.py` | B | public page with accuracy and status, `/health`, the daily schedule |
 | `Dockerfile`, `fly.toml` | B | image and Fly.io settings (one machine, volume `/data`) |
 | `tests/test_db.py`, `tests/test_jobs.py`, `tests/test_app.py`, `tests/test_input_checks.py` | B | service tests (no internet needed) |
-| `docs/hosting_plan.md`, `docs/deployment.md` | B | hosting comparison, deploy, rollback, backup, restart test |
+| `docs/hosting_plan.md`, `docs/deployment.md`, `docs/runbook.md` | B | hosting comparison, deploy, rollback, backup, restart test, incident runbook |
 
 Coming later: `promote.py`, `release_eval.py` (A).
 
 ## How the service runs (B)
 
 Every evening after 20:15 (Tashkent) the service downloads the latest hours from Open-Meteo, makes tomorrow's forecast with the newest model in `models/`, logs it and posts it to the channel once. Every morning after 07:05 it writes the real value next to yesterday's forecast, which feeds the public accuracy numbers. Secrets (`TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHANNEL_ID`) are never in git: locally in `.env`, on the server as Fly secrets. Deploy, rollback and backup steps are in `docs/deployment.md`.
+
+## Operations and project rules
+
+- Machine-readable latest forecast: `/api/latest` (JSON). Health check: `/health`.
+- What to do when something breaks: [`docs/runbook.md`](docs/runbook.md). Deploy, rollback, backup: [`docs/deployment.md`](docs/deployment.md).
+- Team rules: [`CONTRIBUTING.md`](CONTRIBUTING.md). Version history: [`CHANGELOG.md`](CHANGELOG.md). Licence: MIT.
+- Every pull request runs the tests automatically (GitHub Actions).
 
 ## What we store
 
