@@ -2,10 +2,42 @@
 
 Predicts tomorrow's daily mean PM2.5 and an unhealthy-day flag for Tashkent, for a school that decides the evening before whether PE lessons move indoors.
 
-Live page: https://smog-tashkent-b7k2.fly.dev/ (latest forecast, public accuracy, service status)  
+Live link: https://smog-tashkent-b7k2.fly.dev/ (latest forecast, public accuracy, service status)  
 Telegram channel: https://t.me/tashkent_smog_alert
 
-Data: [Open-Meteo](https://open-meteo.com/) (air quality and weather). PM2.5 here is modelled data for the grid cell around Tashkent, not a ground sensor.
+## Result
+
+Offline (time-ordered cross-validation on training data only, unhealthy = 25 µg/m³; see `logs/experiment_log.csv`):
+
+| Model | MAE (µg/m³) | Recall (unhealthy days) | Precision |
+|---|---|---|---|
+| Dummy (median) | 6.17 | 0.00 | n/a |
+| Smart baseline: tomorrow = today (released as v0) | 4.42 | 0.52 | 0.62 |
+| Linear regression | 3.64 | 0.64 | 0.66 |
+
+Live: the public page compares every posted forecast with the real value of the next day. In the first days (winter, only a few days checked) the live error is much larger than the offline one; we explain this in the report. Current numbers are always on the live page.
+
+## Architecture
+
+```mermaid
+flowchart LR
+    OM[Open-Meteo API] --> DS[data_sources.py]
+    DS --> DB[(SQLite on Fly volume)]
+    TR[train.py] --> REG[models/ model_v0 ...]
+    DB --> EV[evening job]
+    REG --> EV
+    EV --> LOG[predictions log in DB]
+    EV --> TG[Telegram channel]
+    OM --> NJ[next-day job]
+    NJ -->|real value = label| LOG
+    LOG --> PAGE[public page and /api/latest]
+```
+
+The evening job, the next-day job and the web page run in one process (`app.py`) on one Fly.io machine; the database lives on a volume, so restarts and deploys keep it.
+
+## Data
+
+Hourly PM2.5 and weather for Tashkent from [Open-Meteo](https://open-meteo.com/) (air quality and weather APIs), grouped into daily rows (features use only hours before 20:00, the time we post). PM2.5 here is modelled data for the grid cell around Tashkent, not a ground sensor. Cleaning: missing hours are checked and impossible values are refused (`input_checks.py`); the bot then posts "no forecast" instead of a wrong number. Test period is locked in `split_config.json` and is used once. We log time, input, forecast, confidence, model version and later the real value; see "What we store" below.
 
 ## How to run (Windows, from the project folder)
 
@@ -15,7 +47,23 @@ Data: [Open-Meteo](https://open-meteo.com/) (air quality and weather). PM2.5 her
     python data_sources.py --to-db     # download history, write data/*.csv, fill the database
     python train.py                    # cross-validate the baselines (train data only), update the log
     python train.py --save             # also save models/model_v0.joblib + .json
+    python app.py                      # run the service locally (DRY_RUN=1 posts nothing)
     python -m pytest -q                # offline tests
+
+## How to deploy
+
+Server: Fly.io (one machine, region fra, volume `smogdata` at `/data`). Secrets `TELEGRAM_BOT_TOKEN` and `TELEGRAM_CHANNEL_ID` are Fly secrets (never in git). Deploy with `fly deploy --ha=false`. A new model is released by adding `models/model_<version>.joblib/.json` and deploying; pin it with `fly secrets set MODEL_VERSION=<version>`; roll back by setting it back. Details, restart test and backup: [`docs/deployment.md`](docs/deployment.md).
+
+## What we learned
+
+- Biggest error source: [A and B to fill after error analysis, week 13].
+- Change that helped most: [fill after the data fix and model change].
+- Main limitation: forecasts reuse today's air as the main signal, so sudden winter changes are missed; live results come from only a few days so far.
+
+## Team
+
+- A (Data & ML): data, features, baselines and models, split, threshold, model card, decision note.
+- B (Service & Deployment): database, evening and next-day jobs, Telegram bot, public page, hosting, monitoring, deployment note, tests.
 
 ## Files
 
@@ -41,6 +89,7 @@ Data: [Open-Meteo](https://open-meteo.com/) (air quality and weather). PM2.5 her
 | `Dockerfile`, `fly.toml` | B | image and Fly.io settings (one machine, volume `/data`) |
 | `tests/test_db.py`, `tests/test_jobs.py`, `tests/test_app.py`, `tests/test_input_checks.py` | B | service tests (no internet needed) |
 | `docs/hosting_plan.md`, `docs/deployment.md`, `docs/runbook.md` | B | hosting comparison, deploy, rollback, backup, restart test, incident runbook |
+| `docs/model_card.md`, `docs/release_checklist.md`, `docs/monitoring_report.md`, `docs/swap_and_break.md` | A + B | handbook templates: model card, release checklist, week 14 monitoring report, swap-and-break report |
 
 Coming later: `promote.py`, `release_eval.py` (A).
 
