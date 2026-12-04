@@ -2,7 +2,8 @@
 
 Predicts tomorrow's daily mean PM2.5 and an unhealthy-day flag for Tashkent, for a school that decides the evening before whether PE lessons move indoors.
 
-Live link: _TODO after deployment_
+Live page: https://smog-tashkent-b7k2.fly.dev/ (latest forecast, public accuracy, service status)  
+Telegram channel: https://t.me/tashkent_smog_alert
 
 Data: [Open-Meteo](https://open-meteo.com/) (air quality and weather). PM2.5 here is modelled data for the grid cell around Tashkent, not a ground sensor.
 
@@ -32,5 +33,21 @@ Data: [Open-Meteo](https://open-meteo.com/) (air quality and weather). PM2.5 her
 | `docs/CONTRACTS.md` | A + B | what we agreed so our parts fit |
 | `docs/data_plan.md` | A | week 9 data plan |
 | `docs/WEEK9_B_TASKS.md` | B | week 9 tasks for the service side |
+| `db.py` | B | SQLite: `daily_data` and `predictions`, no duplicate rows |
+| `jobs.py` | B | evening job (forecast and post) and next-day job (fill in the real value) |
+| `telegram_client.py` | B | posting to the channel with retries, `DRY_RUN` mode, token never logged |
+| `input_checks.py` | B | refuses impossible input values, the bot then says "no forecast" |
+| `app.py` | B | public page with accuracy and status, `/health`, the daily schedule |
+| `Dockerfile`, `fly.toml` | B | image and Fly.io settings (one machine, volume `/data`) |
+| `tests/test_db.py`, `tests/test_jobs.py`, `tests/test_app.py`, `tests/test_input_checks.py` | B | service tests (no internet needed) |
+| `docs/hosting_plan.md`, `docs/deployment.md` | B | hosting comparison, deploy, rollback, backup, restart test |
 
-Coming later: `promote.py`, `release_eval.py` (A); `db.py`, `jobs.py`, `app.py`, `monitoring.py`, `Dockerfile` (B).
+Coming later: `promote.py`, `release_eval.py` (A).
+
+## How the service runs (B)
+
+Every evening after 20:15 (Tashkent) the service downloads the latest hours from Open-Meteo, makes tomorrow's forecast with the newest model in `models/`, logs it and posts it to the channel once. Every morning after 07:05 it writes the real value next to yesterday's forecast, which feeds the public accuracy numbers. Secrets (`TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHANNEL_ID`) are never in git: locally in `.env`, on the server as Fly secrets. Deploy, rollback and backup steps are in `docs/deployment.md`.
+
+## What we store
+
+Only air-quality and weather numbers, our forecasts and the real values. Nothing about channel subscribers.
