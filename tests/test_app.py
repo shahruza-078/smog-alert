@@ -60,3 +60,39 @@ def test_nextday_due_only_when_labels_missing():
     assert not app.nextday_due(pd.Timestamp("2026-11-27 06:00"))
     db.fill_label("2026-11-26", 30.0)
     assert not app.nextday_due(pd.Timestamp("2026-11-27 08:00"))
+
+
+def test_page_hides_unposted_no_forecast_rows():
+    db.log_prediction({"target_date": "2026-11-28", "model_version": "none", "status": "no_forecast",
+                       "reason": "rehearsal"})
+    log_ok("2026-11-30")
+    page = app.render_page()
+    assert "2026-11-30" in page and "rehearsal" not in page
+    assert "2026-11-28" not in page                     # unposted no_forecast is not shown
+    db.mark_posted("2026-11-28", "none")
+    assert "2026-11-28" in app.render_page()            # once it was posted, subscribers saw it
+
+
+def test_status_comes_from_database_not_memory():
+    log_ok("2026-11-30")
+    db.fill_label("2026-11-30", 31.0)
+    page = app.render_page()
+    assert "Last real value filled in: 20" in page      # a timestamp, not "None"
+
+
+def test_api_latest_json_has_forecast_and_real_value():
+    assert app.latest_json()["forecast"] is None
+    log_ok(pred=40.0)
+    db.fill_label("2026-11-26", 36.0)
+    data = app.latest_json()
+    assert data["forecast"]["pm25"] == 40.0 and data["forecast"]["real_pm25"] == 36.0
+    assert data["forecast"]["unhealthy"] is True and data["unhealthy_threshold"] == config.UNHEALTHY_THRESHOLD
+
+
+def test_chart_needs_two_days_and_shows_both_lines():
+    log_ok("2026-11-25", 30.0)
+    assert "<svg" not in app.render_page()
+    log_ok("2026-11-26", 40.0)
+    db.fill_label("2026-11-25", 28.0)
+    page = app.render_page()
+    assert "<svg" in page and "warning level 25" in page and page.count("<polyline") == 2

@@ -1,6 +1,6 @@
 # CONTRACTS (A and B). Change only together, in a pull request both approve.
 
-A = Data & ML: ____________    B = Service & Deployment: ____________
+A = Data & ML: shahruza-078    B = Service & Deployment: Shaxzod Xolboyev
 
 ## 1. Constants (`config.py`, owned by A)
 | Name | Value | Meaning |
