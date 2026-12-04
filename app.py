@@ -1,6 +1,6 @@
 """[B] The service that runs on the server: one process, two jobs.
 
-  * a tiny web server: "/" public page (latest forecast, accuracy, what we log), "/health" for Fly
+  * a tiny web server: "/" public page (latest forecast, accuracy, what we log), "/health" for Fly, "/api/latest" JSON
   * a scheduler thread: evening forecast after 20:15 Tashkent time (retry every 30 min until 23:30),
     next-day labels after 07:05.
 
@@ -8,6 +8,7 @@ Everything is safe to restart at any moment: the database (on the persistent vol
 what was already posted, so a restart never posts twice and never loses a forecast.
 """
 import html
+import json
 import logging
 import os
 import threading
@@ -56,6 +57,98 @@ def accuracy() -> dict:
 
 
 # ----------------------------------------------------------------------------- page
+def latest_json() -> dict:
+    """Machine-readable copy of the newest posted forecast (public numbers only)."""
+    preds = db.get_predictions()
+    ok = preds[preds["status"] == "ok"].sort_values(["target_date", "time"], ascending=False).head(1)
+    if not len(ok):
+        return {"forecast": None, "unhealthy_threshold": config.UNHEALTHY_THRESHOLD}
+    r = ok.iloc[0]
+    real = None if pd.isna(r["label"]) else float(r["label"])
+    return {"forecast": {"target_date": str(r["target_date"]), "pm25": round(float(r["prediction"]), 1),
+                         "unhealthy": bool(r["is_unhealthy"] == 1), "model_version": str(r["model_version"]),
+                         "real_pm25": real},
+            "unhealthy_threshold": config.UNHEALTHY_THRESHOLD, "unit": "ug/m3"}
+
+
+def chart_svg(rows: pd.DataFrame) -> str:
+    """Forecast vs real value per day, with the warning level. Plain SVG, no scripts. '' if < 2 days."""
+    d = rows[rows["status"] == "ok"].sort_values("target_date").drop_duplicates("target_date", keep="last").tail(14)
+    if len(d) < 2:
+        return ""
+    w, h, left, right, top, bottom = 600, 220, 40, 10, 15, 30
+    vals = list(d["prediction"].dropna()) + list(d["label"].dropna()) + [config.UNHEALTHY_THRESHOLD]
+    ymax = max(vals) * 1.15
+    n = len(d)
+
+    def x(i):
+        return left + (w - left - right) * i / (n - 1)
+
+    def y(v):
+        return top + (h - top - bottom) * (1 - v / ymax)
+
+    def line(col, cls, dash=""):
+        pts = [(x(i), y(v)) for i, v in enumerate(d[col]) if not pd.isna(v)]
+        if not pts:
+            return ""
+        path = " ".join(f"{px:.1f},{py:.1f}" for px, py in pts)
+        dots = "".join(f"<circle cx='{px:.1f}' cy='{py:.1f}' r='3.5' class='{cls}-f'/>" for px, py in pts)
+        return f"<polyline points='{path}' fill='none' class='{cls}' stroke-width='2.5'{dash}/>{dots}"
+
+    ty = y(config.UNHEALTHY_THRESHOLD)
+    first, last = html.escape(str(d["target_date"].iloc[0])), html.escape(str(d["target_date"].iloc[-1]))
+    return (f"<svg viewBox='0 0 {w} {h}' width='100%' role='img' aria-label='Forecast and real PM2.5 by day'>"
+            f"<line x1='{left}' y1='{ty:.1f}' x2='{w - right}' y2='{ty:.1f}' class='c-th' "
+            f"stroke-dasharray='5 4'/><text x='{left + 4}' y='{ty - 4:.1f}' font-size='11' class='c-th-t'>"
+            f"warning level {config.UNHEALTHY_THRESHOLD:.0f}</text>"
+            + line("prediction", "c-fc") + line("label", "c-real", " stroke-dasharray='2 3'")
+            + f"<text x='{left}' y='{h - 10}' font-size='11'>{first}</text>"
+            f"<text x='{w - right}' y='{h - 10}' font-size='11' text-anchor='end'>{last}</text>"
+            f"<text x='4' y='{top + 8}' font-size='11'>&micro;g/m&sup3;</text></svg>"
+            "<p class='legend'><span class='k-fc'>&#9632;</span> forecast &nbsp; "
+            "<span class='k-real'>&#9632;</span> real value &nbsp; "
+            "<span class='k-th'>- -</span> warning level</p>")
+
+
+CSS = """
+:root{--bg:#f6f8fa;--card:#fff;--text:#1f2328;--muted:#59636e;--line:#d8dee4;--ok:#1a7f37;--okbg:#dafbe1;
+--bad:#cf222e;--badbg:#ffebe9;--blue:#0969da}
+@media(prefers-color-scheme:dark){:root{--bg:#0d1117;--card:#161b22;--text:#e6edf3;--muted:#9198a1;--line:#30363d;
+--ok:#3fb950;--okbg:#12261e;--bad:#ff7b72;--badbg:#2d1214;--blue:#58a6ff}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--text);font:16px/1.5 system-ui,-apple-system,'Segoe UI',Roboto,sans-serif}
+main{max-width:44rem;margin:0 auto;padding:1.25rem 1rem 3rem}
+.eyebrow{color:var(--muted);font-size:.85rem;letter-spacing:.06em;text-transform:uppercase;margin:0}
+h1{font-size:1.6rem;margin:.1rem 0 1.2rem}
+h2{font-size:1.05rem;margin:2rem 0 .6rem}
+.card{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:1.25rem 1.4rem}
+.hero.bad{background:var(--badbg);border-color:var(--bad)}
+.hero.ok{background:var(--okbg);border-color:var(--ok)}
+.hero .when{color:var(--muted);margin:0}
+.big{font-size:3.6rem;font-weight:700;line-height:1.1;margin:.2rem 0}
+.big small{font-size:1rem;font-weight:500;color:var(--muted);margin-left:.3rem}
+.badge{display:inline-block;font-weight:600;padding:.15rem .7rem;border-radius:99px;color:#fff}
+.hero.bad .badge{background:var(--bad)}.hero.ok .badge{background:var(--ok)}
+.hero .advice{margin:.7rem 0 0}.hero .meta{color:var(--muted);font-size:.85rem;margin:.5rem 0 0}
+.tiles{display:grid;grid-template-columns:repeat(3,1fr);gap:.7rem;margin:.6rem 0}
+.tile{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:.8rem 1rem}
+.tile b{display:block;font-size:1.6rem;line-height:1.2}.tile span{color:var(--muted);font-size:.8rem}
+.note{color:var(--muted);font-size:.9rem;margin:.4rem 0 0}
+table{width:100%;border-collapse:collapse;font-size:.92rem}
+th,td{text-align:left;padding:.5rem .6rem;border-bottom:1px solid var(--line)}
+th{color:var(--muted);font-weight:600;font-size:.8rem;text-transform:uppercase;letter-spacing:.04em}
+tr:last-child td{border-bottom:0}
+.tablewrap{overflow-x:auto}
+.c-fc{stroke:var(--blue)}.c-fc-f{fill:var(--blue)}.c-real{stroke:var(--text)}.c-real-f{fill:var(--text)}
+.c-th{stroke:var(--bad)}.c-th-t{fill:var(--bad)}svg text{fill:var(--muted)}svg text.c-th-t{fill:var(--bad)}
+.legend{font-size:.85rem;color:var(--muted)}.k-fc{color:var(--blue)}.k-real{color:var(--text)}.k-th{color:var(--bad)}
+dl{display:grid;grid-template-columns:auto 1fr;gap:.35rem 1rem;margin:0}dt{color:var(--muted)}dd{margin:0}
+footer{color:var(--muted);font-size:.85rem;margin-top:2.2rem}
+a{color:var(--blue)}
+@media(max-width:30rem){.tiles{grid-template-columns:1fr}.big{font-size:3rem}}
+"""
+
+
 def render_page() -> str:
     e = html.escape
     preds = db.get_predictions()
@@ -64,53 +157,77 @@ def render_page() -> str:
     shown = preds[(preds["status"] == "ok") | preds["posted_at"].notna()]
     rows = shown.sort_values(["target_date", "time"], ascending=False).head(14)
     latest = rows[rows["status"] == "ok"].head(1)
-    parts = ["<h1>Tashkent PM2.5 forecast</h1>"]
+    parts = ["<p class='eyebrow'>Tashkent &middot; air quality</p><h1>PM2.5 forecast</h1>"]
     if len(latest):
         r = latest.iloc[0]
-        flag = "UNHEALTHY expected" if r["is_unhealthy"] == 1 else "below the warning level"
-        parts.append(f"<p><b>{e(str(r['target_date']))}</b>: about {r['prediction']:.0f} &micro;g/m&sup3; "
-                     f"({e(flag)}, warning level {config.UNHEALTHY_THRESHOLD:.0f}). "
-                     f"Model {e(str(r['model_version']))}.</p>")
+        bad = r["is_unhealthy"] == 1
+        advice = ("Consider moving outdoor lessons indoors." if bad
+                  else f"Below the warning level of {config.UNHEALTHY_THRESHOLD:.0f} &micro;g/m&sup3;.")
+        parts.append(
+            f"<section class='card hero {'bad' if bad else 'ok'}'><p class='when'>Forecast for "
+            f"<b>{e(str(r['target_date']))}</b></p>"
+            f"<div class='big'>{r['prediction']:.0f}<small>&micro;g/m&sup3;</small></div>"
+            f"<span class='badge'>{'Unhealthy day expected' if bad else 'Looks fine'}</span>"
+            f"<p class='advice'>{advice}</p>"
+            f"<p class='meta'>Warning level {config.UNHEALTHY_THRESHOLD:.0f} &micro;g/m&sup3; &middot; "
+            f"model {e(str(r['model_version']))} &middot; data: Open-Meteo</p></section>")
     else:
-        parts.append("<p>No forecast yet.</p>")
+        parts.append("<section class='card'><p>No forecast yet.</p></section>")
 
     acc = accuracy()
     parts.append("<h2>How accurate are we? (public)</h2>")
     if acc["n"] == 0:
-        parts.append("<p>Not enough finished days yet.</p>")
+        parts.append("<div class='card'><p>Not enough finished days yet.</p></div>")
     else:
-        line = f"<p>{acc['n']} forecasts checked. Average error: {acc['mae']:.1f} &micro;g/m&sup3;."
+        base = f"{acc['baseline_mae']:.1f}" if "baseline_mae" in acc else "&ndash;"
+        parts.append(
+            "<div class='tiles'>"
+            f"<div class='tile'><b>{acc['mae']:.1f}</b><span>our average error, &micro;g/m&sup3;</span></div>"
+            f"<div class='tile'><b>{base}</b><span>rule &ldquo;tomorrow = today&rdquo;</span></div>"
+            f"<div class='tile'><b>{acc['caught']}/{acc['bad_days']}</b><span>unhealthy days caught</span></div></div>")
+        line = f"<p class='note'>{acc['n']} forecasts checked. Average error: {acc['mae']:.1f} &micro;g/m&sup3;."
         if "baseline_mae" in acc:
             line += f" Simple rule &ldquo;tomorrow = today&rdquo;: {acc['baseline_mae']:.1f}."
         line += (f" Unhealthy days: {acc['bad_days']}, caught {acc['caught']}, "
                  f"false alarms {acc['false_alarms']}.</p>")
         parts.append(line)
 
-    parts.append("<h2>Last forecasts</h2><table border=1 cellpadding=4><tr><th>day</th><th>forecast</th>"
+    chart = chart_svg(shown)
+    if chart:
+        parts.append("<h2>Forecast and real value</h2><div class='card'>" + chart + "</div>")
+
+    parts.append("<h2>Last forecasts</h2><div class='card tablewrap'><table><tr><th>day</th><th>forecast</th>"
                  "<th>real</th><th>status</th><th>model</th></tr>")
     for _, r in rows.iterrows():
         pred = "-" if pd.isna(r["prediction"]) else f"{r['prediction']:.0f}"
         real = "-" if pd.isna(r["label"]) else f"{r['label']:.0f}"
         parts.append(f"<tr><td>{e(str(r['target_date']))}</td><td>{pred}</td><td>{real}</td>"
                      f"<td>{e(str(r['status']))}</td><td>{e(str(r['model_version']))}</td></tr>")
-    parts.append("</table>")
+    parts.append("</table></div>")
 
     parts.append("<h2>Service status</h2>")
     posted = preds[preds["posted_at"].notna()]
     labeled = preds[preds["label_time"].notna()]
     no_fc = posted[posted["status"] == "no_forecast"]
     none = "none yet"
-    parts.append(f"<p>Last post to the channel: {e(str(posted['posted_at'].max())) if len(posted) else none}.<br>"
+    parts.append("<div class='card'><p style='margin:0'>"
+                 f"Last post to the channel: {e(str(posted['posted_at'].max())) if len(posted) else none}.<br>"
                  f"Last forecast made: {e(str(preds['time'].max())) if len(preds) else none}.<br>"
                  f"Last real value filled in: {e(str(labeled['label_time'].max())) if len(labeled) else none}.<br>"
-                 f"Days we posted &ldquo;no forecast&rdquo;: {len(no_fc)}.</p>")
+                 f"Days we posted &ldquo;no forecast&rdquo;: {len(no_fc)}.</p></div>")
 
-    parts.append("<h2>What we store</h2><p>This service stores only air-quality and weather numbers, "
-                 "our forecasts and the real values. We do not collect or store anything about "
-                 "channel subscribers. Telegram does not tell us who reads the channel.</p>")
-    return ("<!doctype html><meta charset=utf-8><meta name=viewport content='width=device-width,initial-scale=1'>"
-            "<title>Tashkent PM2.5 forecast</title><body style='font-family:sans-serif;max-width:40rem;"
-            "margin:1rem auto;padding:0 1rem'>" + "".join(parts))
+    parts.append("<h2>What we store</h2><div class='card'><p style='margin:0'>This service stores only air-quality "
+                 "and weather numbers, our forecasts and the real values. We do not collect or store anything about "
+                 "channel subscribers. Telegram does not tell us who reads the channel.</p></div>")
+    parts.append("<footer>Forecasts are not medical advice. PM2.5 is modelled data for the grid cell around "
+                 "Tashkent, not a ground sensor. Channel: "
+                 "<a href='https://t.me/tashkent_smog_alert'>t.me/tashkent_smog_alert</a> &middot; "
+                 "<a href='/api/latest'>JSON</a></footer>")
+    return ("<!doctype html><html lang=en><meta charset=utf-8>"
+            "<meta name=viewport content='width=device-width,initial-scale=1'>"
+            "<meta name=color-scheme content='light dark'>"
+            "<title>Tashkent PM2.5 forecast</title><style>" + CSS + "</style><body><main>" + "".join(parts)
+            + "</main></body></html>")
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -119,6 +236,8 @@ class Handler(BaseHTTPRequestHandler):
             if self.path.startswith("/health"):
                 db.init_db()
                 body, ctype = b"ok", "text/plain"
+            elif self.path.startswith("/api/latest"):
+                body, ctype = json.dumps(latest_json()).encode("utf-8"), "application/json"
             elif self.path in ("/", "/index.html"):
                 body, ctype = render_page().encode("utf-8"), "text/html; charset=utf-8"
             else:
