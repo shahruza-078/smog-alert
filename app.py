@@ -54,7 +54,7 @@ def accuracy() -> dict:
     fallback = dict(zip(daily["date"], daily["pm25_today"])) if "pm25_today" in daily.columns else {}
     base = []
     for _, r in df.iterrows():
-        seen = _seen_today(r.get("input_json"))
+        seen = _seen_today(r.get("input"))
         if seen is None:
             seen = fallback.get(pd.Timestamp(r["target_date"]) - pd.Timedelta(days=1))
         if seen is not None and pd.notna(seen):
@@ -65,7 +65,7 @@ def accuracy() -> dict:
 
 
 def _seen_today(input_json):
-    """pm25_today stored with the forecast, or None if it is missing or unreadable."""
+    """pm25_today stored with the forecast (column `input`), or None if it is missing or unreadable."""
     try:
         value = json.loads(input_json)["pm25_today"] if isinstance(input_json, str) else None
         return None if value is None else float(value)
