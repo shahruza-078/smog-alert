@@ -227,13 +227,24 @@ def render_page() -> str:
     return ("<!doctype html><html lang=en><meta charset=utf-8>"
             "<meta name=viewport content='width=device-width,initial-scale=1'>"
             "<meta name=color-scheme content='light dark'>"
-            "<title>Tashkent PM2.5 forecast</title><style>" + CSS + "</style><body><main>" + "".join(parts)
+            "<title>Tashkent PM2.5 forecast</title>"
+            "<meta name=description content='Daily PM2.5 forecast for Tashkent with a public accuracy record'>"
+            "<link rel=icon href=\"data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E"
+            "%3Ccircle cx='8' cy='8' r='7' fill='%230969DA'/%3E%3C/svg%3E\"><style>" + CSS + "</style><body><main>" + "".join(parts)
             + "</main></body></html>")
 
 
 class Handler(BaseHTTPRequestHandler):
     server_version = "smog-alert"          # do not advertise the Python / library version
     sys_version = ""
+    timeout = 15                           # drop connections that stay silent (slow-client attack)
+    SECURITY_HEADERS = {
+        "X-Content-Type-Options": "nosniff",
+        "X-Frame-Options": "DENY",
+        "Referrer-Policy": "no-referrer",
+        "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'; img-src data:; "
+                                   "base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
+    }
 
     def _respond(self, send_body=True):
         path = urlsplit(self.path).path    # "/?utm_source=x" is still the page; the query is ignored
@@ -255,6 +266,9 @@ class Handler(BaseHTTPRequestHandler):
         self.send_response(200)
         self.send_header("Content-Type", ctype)
         self.send_header("Content-Length", str(len(body)))
+        self.send_header("Cache-Control", "no-store" if path == "/health" else "public, max-age=60")
+        for name, value in self.SECURITY_HEADERS.items():
+            self.send_header(name, value)
         self.end_headers()
         if send_body:
             self.wfile.write(body)

@@ -136,3 +136,18 @@ def test_page_survives_a_forecast_row_without_a_number():
                        "input_json": {}, "status": "ok"})
     assert "No forecast yet" in app.render_page()
     assert app.latest_json()["forecast"] is None
+
+
+def test_security_headers_cache_and_slow_client_timeout():
+    srv = _serve()
+    try:
+        _, _, page = _request(srv, "GET", "/")
+        assert page.getheader("X-Content-Type-Options") == "nosniff"
+        assert page.getheader("X-Frame-Options") == "DENY"
+        assert "default-src 'none'" in page.getheader("Content-Security-Policy")
+        assert page.getheader("Cache-Control") == "public, max-age=60"
+        _, _, health = _request(srv, "GET", "/health")
+        assert health.getheader("Cache-Control") == "no-store"       # a monitor must never get a cached "ok"
+    finally:
+        srv.shutdown()
+    assert app.Handler.timeout and app.Handler.timeout <= 30
