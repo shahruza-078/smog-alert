@@ -96,3 +96,43 @@ def test_chart_needs_two_days_and_shows_both_lines():
     db.fill_label("2026-11-25", 28.0)
     page = app.render_page()
     assert "<svg" in page and "warning level 25" in page and page.count("<polyline") == 2
+
+
+def _serve():
+    import threading
+    from http.server import ThreadingHTTPServer
+    srv = ThreadingHTTPServer(("127.0.0.1", 0), app.Handler)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    return srv
+
+
+def _request(srv, method, path):
+    import http.client
+    c = http.client.HTTPConnection("127.0.0.1", srv.server_address[1], timeout=5)
+    c.request(method, path)
+    r = c.getresponse()
+    return r.status, r.read(), r
+
+
+def test_http_hardening_query_head_exact_paths_and_no_version_leak():
+    srv = _serve()
+    try:
+        assert _request(srv, "GET", "/?utm_source=telegram")[0] == 200       # tracking parameters are fine
+        status, body, _ = _request(srv, "HEAD", "/health")
+        assert status == 200 and body == b""                                  # monitors may use HEAD
+        assert _request(srv, "GET", "/healthz")[0] == 404                    # exact paths only
+        assert _request(srv, "GET", "/api/latest/../../etc/passwd")[0] == 404
+        assert _request(srv, "GET", "/.env")[0] == 404
+        assert _request(srv, "POST", "/")[0] == 501
+        _, _, resp = _request(srv, "GET", "/nope")
+        assert "Python" not in (resp.getheader("Server") or "")             # no software version leak
+    finally:
+        srv.shutdown()
+
+
+def test_page_survives_a_forecast_row_without_a_number():
+    db.log_prediction({"target_date": "2026-12-06", "pred_pm25": float("nan"), "prob_unhealthy": None,
+                       "is_unhealthy": None, "confidence": None, "model_version": "v0",
+                       "input_json": {}, "status": "ok"})
+    assert "No forecast yet" in app.render_page()
+    assert app.latest_json()["forecast"] is None

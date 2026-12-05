@@ -14,6 +14,7 @@ import os
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from urllib.parse import urlsplit
 
 import pandas as pd
 
@@ -60,7 +61,7 @@ def accuracy() -> dict:
 def latest_json() -> dict:
     """Machine-readable copy of the newest posted forecast (public numbers only)."""
     preds = db.get_predictions()
-    ok = preds[preds["status"] == "ok"].sort_values(["target_date", "time"], ascending=False).head(1)
+    ok = preds[(preds["status"] == "ok") & preds["prediction"].notna()].sort_values(["target_date", "time"], ascending=False).head(1)
     if not len(ok):
         return {"forecast": None, "unhealthy_threshold": config.UNHEALTHY_THRESHOLD}
     r = ok.iloc[0]
@@ -156,7 +157,7 @@ def render_page() -> str:
     # Unposted no_forecast rows (rehearsals, or replaced later by a real forecast) are internal noise.
     shown = preds[(preds["status"] == "ok") | preds["posted_at"].notna()]
     rows = shown.sort_values(["target_date", "time"], ascending=False).head(14)
-    latest = rows[rows["status"] == "ok"].head(1)
+    latest = rows[(rows["status"] == "ok") & rows["prediction"].notna()].head(1)
     parts = ["<p class='eyebrow'>Tashkent &middot; air quality</p><h1>PM2.5 forecast</h1>"]
     if len(latest):
         r = latest.iloc[0]
@@ -231,14 +232,18 @@ def render_page() -> str:
 
 
 class Handler(BaseHTTPRequestHandler):
-    def do_GET(self):
+    server_version = "smog-alert"          # do not advertise the Python / library version
+    sys_version = ""
+
+    def _respond(self, send_body=True):
+        path = urlsplit(self.path).path    # "/?utm_source=x" is still the page; the query is ignored
         try:
-            if self.path.startswith("/health"):
+            if path == "/health":
                 db.init_db()
                 body, ctype = b"ok", "text/plain"
-            elif self.path.startswith("/api/latest"):
+            elif path == "/api/latest":
                 body, ctype = json.dumps(latest_json()).encode("utf-8"), "application/json"
-            elif self.path in ("/", "/index.html"):
+            elif path in ("/", "/index.html"):
                 body, ctype = render_page().encode("utf-8"), "text/html; charset=utf-8"
             else:
                 self.send_error(404)
@@ -251,7 +256,14 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Content-Type", ctype)
         self.send_header("Content-Length", str(len(body)))
         self.end_headers()
-        self.wfile.write(body)
+        if send_body:
+            self.wfile.write(body)
+
+    def do_GET(self):
+        self._respond()
+
+    def do_HEAD(self):                     # uptime monitors often use HEAD
+        self._respond(send_body=False)
 
     def log_message(self, *args):          # no access log: nothing about visitors is stored
         pass
