@@ -25,4 +25,4 @@ The service has no user input: the only doors are the public page and its JSON/h
 
 Held up without changes: path traversal (`/../app.py`, `/%2e%2e/app.py`, `/.env`, `/data/smog.db` all 404), a 5000-character URL, POST/PUT/DELETE/OPTIONS (501, no change to data), 100 rapid page loads (all 200 in about half a second).
 
-Still open (honest limits): a plausible but stale value from Open-Meteo (the check only refuses impossible numbers and does not compare the last data day with today), and no rate limiting on the public page (the host is small; the page is cheap).
+Still open (honest limits): a plausible but stale value from Open-Meteo (the check only refuses impossible numbers and does not compare the last data day with today), and no rate limiting on the public page (the host is small; the page is cheap). Added after review: a 15 s time-out per connection (silent clients cannot hold threads), security headers (CSP, nosniff, no framing) and a `/status` check that turns "the evening job did not post" into an alert.

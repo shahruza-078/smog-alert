@@ -151,3 +151,60 @@ def test_security_headers_cache_and_slow_client_timeout():
     finally:
         srv.shutdown()
     assert app.Handler.timeout and app.Handler.timeout <= 30
+
+
+def _log(day, pred, real=None, today_seen=None, posted=True, version="v0"):
+    import json
+    db.log_prediction({"target_date": day, "pred_pm25": pred, "prob_unhealthy": None,
+                       "is_unhealthy": pred >= 25, "confidence": None, "model_version": version,
+                       "input_json": json.dumps({"pm25_today": today_seen if today_seen is not None else pred}),
+                       "status": "ok"})
+    if posted:
+        db.mark_posted(day, version)
+    if real is not None:
+        db.fill_label(day, real)
+
+
+def test_rule_uses_the_today_value_the_service_saw_not_a_later_download():
+    _log("2026-12-02", pred=40, real=30, today_seen=40)          # rule error 10 = model error 10
+    _log("2026-12-03", pred=10, real=20, today_seen=10)          # rule error 10 = model error 10
+    acc = app.accuracy()
+    assert acc["mae"] == pytest.approx(10.0)
+    assert acc["baseline_mae"] == pytest.approx(10.0)            # persistence v0 and the rule are the same thing
+
+
+def test_status_is_ok_when_nothing_is_due_yet():
+    assert app.status_problems(pd.Timestamp("2026-12-05 12:00")) == []
+
+
+def test_status_reports_a_missing_or_unposted_evening_forecast():
+    late = pd.Timestamp("2026-12-05 21:30")
+    assert any("no forecast logged" in p for p in app.status_problems(late))
+    _log("2026-12-06", pred=20, posted=False)
+    assert any("not posted" in p for p in app.status_problems(late))
+    db.mark_posted("2026-12-06", "v0")
+    assert app.status_problems(late) == []
+    assert app.status_problems(pd.Timestamp("2026-12-05 20:30")) == []      # still inside the grace time
+
+
+def test_status_reports_forecasts_that_never_got_their_real_value():
+    _log("2026-12-02", pred=20)                                    # no real value filled in
+    assert any("without a real value" in p for p in app.status_problems(pd.Timestamp("2026-12-05 11:00")))
+    assert app.status_problems(pd.Timestamp("2026-12-05 08:00")) == []      # too early to complain
+
+
+def test_status_ignores_the_evening_post_during_a_dry_run(monkeypatch):
+    monkeypatch.setenv("DRY_RUN", "1")
+    assert app.status_problems(pd.Timestamp("2026-12-05 22:00")) == []
+
+
+def test_status_endpoint_gives_503_on_a_problem_and_200_when_fine(monkeypatch):
+    srv = _serve()
+    try:
+        monkeypatch.setattr(app, "_now", lambda: pd.Timestamp("2026-12-05 12:00"))
+        assert _request(srv, "GET", "/status")[0] == 200
+        monkeypatch.setattr(app, "_now", lambda: pd.Timestamp("2026-12-05 22:00"))
+        status, body, _ = _request(srv, "GET", "/status")
+        assert status == 503 and b"no forecast logged" in body
+    finally:
+        srv.shutdown()

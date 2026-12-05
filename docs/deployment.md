@@ -2,7 +2,7 @@
 
 A stranger should be able to run, deploy, restart and roll back this service from this page alone. For "something is wrong" see [`runbook.md`](runbook.md); for why we chose this host see [`hosting_plan.md`](hosting_plan.md).
 
-**Live app:** https://smog-tashkent-b7k2.fly.dev/ (public page; `/health` for the platform check; `/api/latest` for the newest forecast as JSON). Telegram channel: https://t.me/tashkent_smog_alert
+**Live app:** https://smog-tashkent-b7k2.fly.dev/ (public page; `/health` for the platform check; `/status` for the uptime monitor (503 when a job did not run); `/api/latest` for the newest forecast as JSON). Telegram channel: https://t.me/tashkent_smog_alert
 
 ## What runs where
 | Part | Where |

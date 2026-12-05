@@ -5,3 +5,11 @@ __pycache__
 .pytest_cache
 data/smog.db*
 check_telegram.py
+tests
+docs
+.github
+logs
+backups
+*.md
+requirements-dev.txt
+check_telegram.py
