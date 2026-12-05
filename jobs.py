@@ -29,7 +29,20 @@ def _today(now=None) -> pd.Timestamp:
 
 
 # ----------------------------------------------------------------------------- messages
-def format_forecast(rec: dict) -> str:
+MIN_DAYS_FOR_TYPICAL_ERROR = 5
+
+
+def typical_error(min_days=MIN_DAYS_FOR_TYPICAL_ERROR):
+    """Average absolute error (ug/m3) of the forecasts whose real value is known, or None while
+    there are fewer than `min_days` of them (a number from 2 days would only look precise)."""
+    done = db.get_predictions(status="ok", labeled=True)
+    done = done[done["prediction"].notna()]
+    if len(done) < min_days:
+        return None
+    return float((done["prediction"] - done["label"]).abs().mean())
+
+
+def format_forecast(rec: dict, typical=None) -> str:
     day = pd.Timestamp(rec["target_date"]).strftime("%a %d %b %Y")
     threshold = config.UNHEALTHY_THRESHOLD
     lines = [f"PM2.5 forecast for Tashkent, {day}",
@@ -41,6 +54,8 @@ def format_forecast(rec: dict) -> str:
                      "Consider moving outdoor lessons indoors.")
     else:
         lines.append(f"\u2705 Below the warning level ({threshold:.0f} \u00b5g/m\u00b3).")
+    if typical is not None:
+        lines.append(f"Typical error so far: about \u00b1{typical:.0f} \u00b5g/m\u00b3. Treat it as a guide, not a measurement.")
     lines.append(f"Model {rec.get('model_version', '?')}. Data: Open-Meteo.")
     return "\n".join(lines)
 
@@ -90,7 +105,7 @@ def evening_job(now=None, *, fetch=data_sources.fetch_hourly, to_daily=data_sour
         return {"status": "already_posted", "target_date": str(rec["target_date"])[:10]}
 
     stored = row.to_dict()
-    text = (format_forecast(rec) if stored["status"] == "ok" else format_no_forecast(rec))
+    text = (format_forecast(rec, typical_error()) if stored["status"] == "ok" else format_no_forecast(rec))
     sent = send(text)
     if sent is None:                                # DRY_RUN: logged, not posted, posted_at stays empty
         return {"status": "dry_run", "forecast": stored["status"], "target_date": str(rec["target_date"])[:10]}

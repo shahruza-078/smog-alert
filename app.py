@@ -1,6 +1,6 @@
 """[B] The service that runs on the server: one process, two jobs.
 
-  * a tiny web server: "/" public page (latest forecast, accuracy, what we log), "/health" for Fly, "/api/latest" JSON
+  * a tiny web server: "/" public page (latest forecast, accuracy, what we log), "/health" for Fly, "/status" for an uptime monitor, "/api/latest" JSON
   * a scheduler thread: evening forecast after 20:15 Tashkent time (retry every 30 min until 23:30),
     next-day labels after 07:05.
 
@@ -14,6 +14,7 @@ import os
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from urllib.parse import urlsplit
 
 import pandas as pd
 
@@ -45,22 +46,46 @@ def accuracy() -> dict:
     out["bad_days"] = int(actual_bad.sum())
     out["caught"] = int((actual_bad & (df["is_unhealthy"] == 1)).sum())
     out["false_alarms"] = int((~actual_bad & (df["is_unhealthy"] == 1)).sum())
+    # Smart baseline "tomorrow = today". It uses the "today" value the service SAW when it made
+    # the forecast (stored in input_json), not a later, revised download, so the rule and our
+    # model are compared on exactly the same information. Older rows without it fall back to
+    # the daily table.
     daily = db.get_daily()
-    if "pm25_today" in daily.columns:                     # smart baseline: "tomorrow = today"
-        today_val = dict(zip(daily["date"], daily["pm25_today"]))
-        base = [(abs(today_val.get(pd.Timestamp(d) - pd.Timedelta(days=1)) - y))
-                for d, y in zip(df["target_date"], df["label"])
-                if pd.notna(today_val.get(pd.Timestamp(d) - pd.Timedelta(days=1)))]
-        if base:
-            out["baseline_mae"] = float(sum(base) / len(base))
+    fallback = dict(zip(daily["date"], daily["pm25_today"])) if "pm25_today" in daily.columns else {}
+    base = []
+    for _, r in df.iterrows():
+        seen = _seen_today(r.get("input"))
+        if seen is None:
+            seen = fallback.get(pd.Timestamp(r["target_date"]) - pd.Timedelta(days=1))
+        if seen is not None and pd.notna(seen):
+            base.append(abs(float(seen) - float(r["label"])))
+    if base:
+        out["baseline_mae"] = float(sum(base) / len(base))
     return out
 
 
+def _seen_today(input_json):
+    """pm25_today stored with the forecast (column `input`), or None if it is missing or unreadable."""
+    try:
+        value = json.loads(input_json)["pm25_today"] if isinstance(input_json, str) else None
+        return None if value is None else float(value)
+    except (ValueError, KeyError, TypeError):
+        return None
+
+
 # ----------------------------------------------------------------------------- page
+def _typical_line() -> str:
+    typical = jobs.typical_error()
+    if typical is None:
+        return "<p class='meta'>Too few checked days to state a typical error yet.</p>"
+    return (f"<p class='meta'>Typical error so far: about &plusmn;{typical:.0f} &micro;g/m&sup3;. "
+            "A forecast near the warning level can land on either side.</p>")
+
+
 def latest_json() -> dict:
     """Machine-readable copy of the newest posted forecast (public numbers only)."""
     preds = db.get_predictions()
-    ok = preds[preds["status"] == "ok"].sort_values(["target_date", "time"], ascending=False).head(1)
+    ok = preds[(preds["status"] == "ok") & preds["prediction"].notna()].sort_values(["target_date", "time"], ascending=False).head(1)
     if not len(ok):
         return {"forecast": None, "unhealthy_threshold": config.UNHEALTHY_THRESHOLD}
     r = ok.iloc[0]
@@ -156,7 +181,7 @@ def render_page() -> str:
     # Unposted no_forecast rows (rehearsals, or replaced later by a real forecast) are internal noise.
     shown = preds[(preds["status"] == "ok") | preds["posted_at"].notna()]
     rows = shown.sort_values(["target_date", "time"], ascending=False).head(14)
-    latest = rows[rows["status"] == "ok"].head(1)
+    latest = rows[(rows["status"] == "ok") & rows["prediction"].notna()].head(1)
     parts = ["<p class='eyebrow'>Tashkent &middot; air quality</p><h1>PM2.5 forecast</h1>"]
     if len(latest):
         r = latest.iloc[0]
@@ -169,6 +194,7 @@ def render_page() -> str:
             f"<div class='big'>{r['prediction']:.0f}<small>&micro;g/m&sup3;</small></div>"
             f"<span class='badge'>{'Unhealthy day expected' if bad else 'Looks fine'}</span>"
             f"<p class='advice'>{advice}</p>"
+            f"{_typical_line()}"
             f"<p class='meta'>Warning level {config.UNHEALTHY_THRESHOLD:.0f} &micro;g/m&sup3; &middot; "
             f"model {e(str(r['model_version']))} &middot; data: Open-Meteo</p></section>")
     else:
@@ -226,19 +252,39 @@ def render_page() -> str:
     return ("<!doctype html><html lang=en><meta charset=utf-8>"
             "<meta name=viewport content='width=device-width,initial-scale=1'>"
             "<meta name=color-scheme content='light dark'>"
-            "<title>Tashkent PM2.5 forecast</title><style>" + CSS + "</style><body><main>" + "".join(parts)
+            "<title>Tashkent PM2.5 forecast</title>"
+            "<meta name=description content='Daily PM2.5 forecast for Tashkent with a public accuracy record'>"
+            "<link rel=icon href=\"data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E"
+            "%3Ccircle cx='8' cy='8' r='7' fill='%230969DA'/%3E%3C/svg%3E\"><style>" + CSS + "</style><body><main>" + "".join(parts)
             + "</main></body></html>")
 
 
 class Handler(BaseHTTPRequestHandler):
-    def do_GET(self):
+    server_version = "smog-alert"          # do not advertise the Python / library version
+    sys_version = ""
+    timeout = 15                           # drop connections that stay silent (slow-client attack)
+    SECURITY_HEADERS = {
+        "X-Content-Type-Options": "nosniff",
+        "X-Frame-Options": "DENY",
+        "Referrer-Policy": "no-referrer",
+        "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'; img-src data:; "
+                                   "base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
+    }
+
+    def _respond(self, send_body=True):
+        path = urlsplit(self.path).path    # "/?utm_source=x" is still the page; the query is ignored
+        status = 200
         try:
-            if self.path.startswith("/health"):
+            if path == "/health":
                 db.init_db()
                 body, ctype = b"ok", "text/plain"
-            elif self.path.startswith("/api/latest"):
+            elif path == "/status":                  # for an uptime monitor: 503 when a job did not run
+                problems = status_problems(_now())
+                body, ctype = (("problem: " + "; ".join(problems)) if problems else "ok").encode(), "text/plain"
+                status = 503 if problems else 200
+            elif path == "/api/latest":
                 body, ctype = json.dumps(latest_json()).encode("utf-8"), "application/json"
-            elif self.path in ("/", "/index.html"):
+            elif path in ("/", "/index.html"):
                 body, ctype = render_page().encode("utf-8"), "text/html; charset=utf-8"
             else:
                 self.send_error(404)
@@ -247,14 +293,51 @@ class Handler(BaseHTTPRequestHandler):
             log.error("page failed: %s", type(exc).__name__)
             self.send_error(500)
             return
-        self.send_response(200)
+        self.send_response(status)
         self.send_header("Content-Type", ctype)
         self.send_header("Content-Length", str(len(body)))
+        self.send_header("Cache-Control", "no-store" if path in ("/health", "/status") else "public, max-age=60")
+        for name, value in self.SECURITY_HEADERS.items():
+            self.send_header(name, value)
         self.end_headers()
-        self.wfile.write(body)
+        if send_body:
+            self.wfile.write(body)
+
+    def do_GET(self):
+        self._respond()
+
+    def do_HEAD(self):                     # uptime monitors often use HEAD
+        self._respond(send_body=False)
 
     def log_message(self, *args):          # no access log: nothing about visitors is stored
         pass
+
+
+# ----------------------------------------------------------------------------- status
+STATUS_GRACE = (21, 0)         # the evening job gets until 21:00 (first try 20:15, retry 20:45)
+NEXTDAY_GRACE_HOUR = 10        # labels are expected by 10:00 (job starts 07:05)
+
+
+def status_problems(now: pd.Timestamp) -> list:
+    """What is wrong with the SERVICE (not the weather). Empty list = every job did its work.
+
+    /health only says "the process answers". This says "the process did what it is for": after
+    21:00 tomorrow's forecast must be logged and posted, and after 10:00 yesterday's real value
+    must be in. DRY_RUN rehearsals are not reported (nothing is meant to be posted then)."""
+    problems = []
+    dry = os.getenv("DRY_RUN", "").strip().lower() in ("1", "true", "yes")
+    if (now.hour, now.minute) >= STATUS_GRACE and not dry:
+        target = now.normalize() + pd.Timedelta(days=1)
+        rows = db.get_predictions(target_date=target)
+        if rows.empty:
+            problems.append("no forecast logged for tomorrow")
+        elif rows["posted_at"].isna().all():
+            problems.append("tomorrow's forecast was not posted")
+    if now.hour >= NEXTDAY_GRACE_HOUR:
+        waiting = db.get_predictions(labeled=False, status="ok", end=now.normalize() - pd.Timedelta(days=2))
+        if len(waiting):
+            problems.append(f"{len(waiting)} forecast(s) older than 2 days still without a real value")
+    return problems
 
 
 # ----------------------------------------------------------------------------- scheduler

@@ -216,3 +216,10 @@ def test_impossible_input_gives_no_forecast():
     result = run_evening(sender, fetch=bad_fetch)
     assert result["forecast"] == "no_forecast"
     assert "No PM2.5 forecast" in sender.messages[0]
+
+
+def test_message_states_the_typical_error_only_when_there_is_enough_evidence():
+    rec = ok_predictor(None)
+    assert "Typical error" not in jobs.format_forecast(rec)
+    assert "Typical error so far: about \u00b114" in jobs.format_forecast(rec, typical=13.8)
+    assert jobs.typical_error() is None                          # empty log: no number invented
