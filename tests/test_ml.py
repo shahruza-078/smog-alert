@@ -53,7 +53,7 @@ def at(frame, day):
 # ------------------------------------------------------------------ features
 def test_feature_table_shape_and_columns():
     X = features.build_features(make_daily())
-    assert list(X.columns) == features.FEATURE_COLUMNS
+    assert list(X.columns) == features.ALL_FEATURE_COLUMNS
     assert X.index.is_monotonic_increasing and X.index.is_unique
     assert len(X) == len(pd.date_range("2023-01-01", "2026-11-24"))
 
