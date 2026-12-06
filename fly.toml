@@ -11,6 +11,7 @@ primary_region = 'fra'
 
 [env]
   DATABASE_PATH = '/data/smog.db'
+  AQICN_LOG_PATH = '/data/aqicn_log.csv'
   PORT = '8080'
 
 [[mounts]]

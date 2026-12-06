@@ -23,10 +23,11 @@ import db
 import jobs
 
 log = logging.getLogger("app")
-STATE = {"last_evening": None, "last_nextday": None}      # what the scheduler did last (for the page)
+STATE = {"last_evening": None, "last_nextday": None, "last_second_source": None}      # what the scheduler did last (for the page)
 EVENING_FROM, EVENING_UNTIL = (20, 15), (23, 30)
 NEXTDAY_FROM = (7, 5)
 RETRY_SECONDS = 30 * 60
+SECOND_SOURCE_SECONDS = 60 * 60      # AQICN station reading: once an hour (the free API has no history)
 
 
 def _now() -> pd.Timestamp:
@@ -240,7 +241,9 @@ def render_page() -> str:
                  f"Last post to the channel: {e(str(posted['posted_at'].max())) if len(posted) else none}.<br>"
                  f"Last forecast made: {e(str(preds['time'].max())) if len(preds) else none}.<br>"
                  f"Last real value filled in: {e(str(labeled['label_time'].max())) if len(labeled) else none}.<br>"
-                 f"Days we posted &ldquo;no forecast&rdquo;: {len(no_fc)}.</p></div>")
+                 f"Days we posted &ldquo;no forecast&rdquo;: {len(no_fc)}.<br>"
+                 f"Second data source (AQICN station), last attempt: {e(STATE['last_second_source'] or 'not run since the last restart')}."
+                 "</p></div>")
 
     parts.append("<h2>What we store</h2><div class='card'><p style='margin:0'>This service stores only air-quality "
                  "and weather numbers, our forecasts and the real values. We do not collect or store anything about "
@@ -356,10 +359,32 @@ def nextday_due(now: pd.Timestamp) -> bool:
     return len(db.get_predictions(labeled=False, status="ok", end=now.normalize() - pd.Timedelta(days=1))) > 0
 
 
-def scheduler_loop(stop: threading.Event, tick=60, clock=_now):
-    last = {"evening": 0.0, "nextday": 0.0}
+def collect_second_source() -> str:
+    """Log one AQICN reading. Never raises and never takes the scheduler down with it.
+
+    second_source.collect() is written to never raise, but when AQICN_TOKEN is missing its token
+    lookup calls sys.exit(). SystemExit is not an Exception, so the scheduler's own safety net
+    would not catch it and the evening job would stop for good. We catch it here."""
+    try:
+        import second_source               # written by A; imported late so an old deploy still starts
+        return str(second_source.collect())
+    except SystemExit:
+        return "skipped: AQICN_TOKEN is not set"
+    except Exception as exc:
+        return f"skipped: {type(exc).__name__}"
+
+
+def scheduler_loop(stop: threading.Event, tick=60, clock=_now, second=collect_second_source):
+    last = {"evening": 0.0, "nextday": 0.0, "second": 0.0}
     while not stop.is_set():
         now = clock()
+        if time.time() - last["second"] >= SECOND_SOURCE_SECONDS:      # optional extra: its own safety net,
+            last["second"] = time.time()                              # so it can never delay the forecast
+            try:
+                STATE["last_second_source"] = f"{now:%Y-%m-%d %H:%M} -> {second()}"
+            except Exception as exc:
+                STATE["last_second_source"] = f"{now:%Y-%m-%d %H:%M} -> skipped: {type(exc).__name__}"
+            log.info("second source: %s", STATE["last_second_source"])
         try:
             for name, due, job in (("evening", evening_due, jobs.evening_job),
                                    ("nextday", nextday_due, jobs.nextday_job)):
