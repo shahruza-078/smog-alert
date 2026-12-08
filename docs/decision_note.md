@@ -1,32 +1,55 @@
-# Decision note (DRAFT, week 10)
+# Decision note (week 12 version)
 
-Half a page when finished. Fill the [brackets] after you run `python train.py`. Final version is due before the v1 release (week 13).
+Half a page when finished. Final version is due before the v1 release (week 13). Numbers are time-ordered cross-validation on the training part only (5 folds, 7-day gap). The test part has not been opened.
 
 ## 1. Who the client is
 The instructor confirmed we decide this ourselves. The client is a school that decides the evening before whether PE lessons move indoors. We act as that school's adviser.
 
 ## 2. Metric and threshold: why they fit the client
-- **Number forecast:** MAE in µg/m³ (the average size of the mistake, in the unit people understand).
+- **Number forecast:** MAE in µg/m³ (the average size of the mistake, in a unit people understand).
 - **Warning flag:** **recall** is the main metric. A missed unhealthy day (children outside in bad air) costs more than a false alarm (one lesson moved indoors for nothing). We also watch **precision** so the channel does not cry wolf every day.
-- **Threshold:** share of training days at or above each level: 15 µg/m³ is 51%, 25 is 13%, 35 is 6%, 55 is 1%. The WHO value of 15 flags half of all days, so it cannot work as a warning. We propose **25 µg/m³** (about one day in eight). Agreed between A and B on [date]. Reason to write here: [your own words].
+- **Threshold:** share of training days at or above each level: 15 µg/m³ is 51%, 25 is 13%, 35 is 6%, 55 is 1%. The WHO value of 15 flags half of all days, so it cannot work as a warning. We use **25 µg/m³** (about one day in eight). Agreed between A and B on 29 November 2026. Reason: at 25 the alarm goes off about one day in eight, so people still take it seriously; at 15 it would go off every second day and the school would stop reacting to it.
 
-## 3. Baselines to beat (from `train.py`, time-ordered cross-validation, train data only)
+## 3. Baselines to beat
 | Model | MAE (µg/m³) | Recall | Precision |
 |---|---|---|---|
-| Dummy (median) | [6.17] | [0.00] | [n/a] |
-| Persistence (tomorrow = today) | [4.42] | [0.52] | [0.62] |
-| Linear regression | [3.64] | [0.64] | [0.66] |
+| Dummy (median) | 6.17 | 0.00 | n/a |
+| Persistence (tomorrow = today) | 4.42 | 0.52 | 0.62 |
+| Linear regression | 3.64 | 0.64 | 0.66 |
 
-Persistence is the rule to beat. If no course model beats it, we say so honestly in the report.
+Persistence is the rule to beat. Linear regression beats it, but still misses about a third of the unhealthy days.
 
-## 4. Data fix we tried
-[Week 11: what the error worksheet showed, which fix we tried, and how it changed the score.]
+## 4. Data fix we tried (week 11)
+- **Error worksheet** (20 worst persistence forecasts): rare event 8, other 8, missing feature 3, typo/outlier 1. Data checks were clean: 0 duplicate dates, 0 gaps, 0 impossible values. So the data is not the problem.
+- **Where it fails:** persistence misses 72 of 149 unhealthy days (MAE 8.6 on those days, against 3.8 on healthy days). Winter is worst (December MAE 8.0, summer 2.5). k-means found one hard group: cold, calm days with a lot of smog (25% of days, MAE 7.2 against 2.7 to 4.1 for the others).
+- **Fix tried:** two extra feature sets, trend (today vs yesterday, last 3 hours vs today, today vs 7-day mean) and trend + weather change (temperature, pressure, wind change).
+- **Result:** no real gain. Linear regression MAE 3.64 (base), 3.69 (trend), 3.71 (trend + weather); recall 0.64, 0.64, 0.66. We keep the base features.
 
-## 5. Model change we tried
-[Week 12: kNN, decision tree, logistic regression for the flag; what we changed and why.]
+## 5. Model change we tried (week 12)
+| Model | MAE | Recall | Precision |
+|---|---|---|---|
+| kNN | 4.09 | 0.40 | 0.86 |
+| Decision tree | 4.08 | 0.52 | 0.76 |
+| Gradient boosting | 3.66 | 0.63 | 0.68 |
+| ARIMA-style (lags 2 and 3 + inputs) | 4.32 | 0.57 | 0.63 |
+| SARIMA with a weekly term | unstable, not used | | |
 
-## 6. What the learning curve says
-[Week 12: does more data help?]
+- The ARIMA-style model leaves out lag 1 on purpose: at 20:00 the full day D is not known yet.
+- Gradient boosting ties with linear regression (the difference is far smaller than the noise between folds). We keep the simpler **linear regression** for the number.
+- **The flag as its own task** (logistic regression gives a probability, so we can choose how sure it must be before the alarm):
+  | Model, cutoff | Recall | Precision | Alarms |
+  |---|---|---|---|
+  | Linear regression flag | 0.64 | 0.66 | about 145 |
+  | Logistic, balanced, 0.5 | 0.79 | 0.58 | 202 |
+  | Logistic, balanced, 0.4 | 0.82 | 0.54 | 224 |
+  | Logistic, plain, 0.2 | 0.71 | 0.63 | 169 |
+- At cutoff 0.4 we catch about 25 more of the 149 unhealthy days, for about 40 more false alarms. Because a missed day costs more, this is our candidate. The final cutoff is set in week 13.
 
-## 7. What we release as v1
-[Week 13: the chosen model, its threshold, and why.]
+## 6. What the learning curve says (week 12)
+Validation MAE of gradient boosting: 4.59 with 90 training days, 4.12 with 180, 3.34 with 365, then flat (3.3 to 3.4) up to 1077 days. Persistence on the same days: 4.00. **More data does not help after about one year.** What is missing is information, for example tomorrow's weather forecast (wind and precipitation clean the air).
+
+## 7. Second data source
+AQICN (a real ground station) is logged every hour from week 12. After about a week we compare it with Open-Meteo (`compare_sources.py`). It is a data-quality check, not a training input (no history on the free plan).
+
+## 8. What we release as v1
+[Week 13: the chosen model, its cutoff, the test score (opened once), and why.] Candidate: linear regression for the number and the balanced logistic classifier for the flag.
