@@ -2,6 +2,7 @@
 
     python train.py                          # cross-validation, writes the experiment log
     python train.py --save                   # also saves models/model_v0.joblib + .json
+    python train.py --week12                 # week 12: also kNN, decision tree, gradient boosting, flag classifiers
     python train.py --all-sets               # week 11: compare feature sets (base, trend, trend_weather)
     python train.py --why "tried X"          # your reason goes into logs/experiment_log.csv
 
@@ -29,12 +30,15 @@ import numpy as np
 import pandas as pd
 from sklearn.base import clone
 from sklearn.dummy import DummyRegressor
+from sklearn.ensemble import HistGradientBoostingRegressor
 from sklearn.impute import SimpleImputer
-from sklearn.linear_model import LinearRegression
+from sklearn.linear_model import LinearRegression, LogisticRegression
 from sklearn.metrics import mean_absolute_error
 from sklearn.model_selection import TimeSeriesSplit
+from sklearn.neighbors import KNeighborsRegressor
 from sklearn.pipeline import Pipeline
 from sklearn.preprocessing import StandardScaler
+from sklearn.tree import DecisionTreeRegressor
 
 import config
 import data_sources
@@ -61,12 +65,29 @@ def make_pipeline(estimator):
                      ("model", estimator)])
 
 
-def candidate_pipelines():
-    return {
+def candidate_pipelines(extra=False):
+    """extra=True adds the week 12 models (course models + gradient boosting)."""
+    pipes = {
         # no imputer/scaler: these two must see the raw feature values
         "dummy_median": Pipeline([("model", DummyRegressor(strategy="median"))]),
         "persistence": Pipeline([("model", PersistenceRegressor())]),
         "linear_regression": make_pipeline(LinearRegression()),
+    }
+    if extra:
+        pipes["knn"] = make_pipeline(KNeighborsRegressor(n_neighbors=15, weights="distance"))
+        pipes["decision_tree"] = make_pipeline(
+            DecisionTreeRegressor(max_depth=5, min_samples_leaf=20, random_state=0))
+        pipes["hist_gradient_boosting"] = make_pipeline(
+            HistGradientBoostingRegressor(max_depth=3, learning_rate=0.05, max_iter=200,
+                                          min_samples_leaf=20, random_state=0))
+    return pipes
+
+
+def classifier_pipelines():
+    """Models for the yes/no flag (they give a probability). Week 12."""
+    return {
+        "logistic_regression": make_pipeline(LogisticRegression(max_iter=1000)),
+        "logistic_balanced": make_pipeline(LogisticRegression(max_iter=1000, class_weight="balanced")),
     }
 
 
@@ -101,6 +122,35 @@ def cv_evaluate(X, y_reg, y_clf, pipelines, threshold, n_splits=N_SPLITS, gap=CV
             "n_unhealthy": int(real.sum()), "n_flagged": int(flag.sum()),
         }
     return results, oof
+
+
+CUTOFFS = (0.5, 0.4, 0.3, 0.2)      # probability cutoffs we look at for the flag
+
+
+def cv_classifier(X, y_clf, pipelines, cutoffs=CUTOFFS, n_splits=N_SPLITS, gap=CV_GAP):
+    """Time-ordered CV for the flag. Returns ({name: {cutoff: recall/precision/flagged}}, out-of-fold probabilities)."""
+    splitter = TimeSeriesSplit(n_splits=n_splits, gap=gap)
+    oof = pd.DataFrame(index=X.index)
+    out = {}
+    for name, pipe in pipelines.items():
+        prob = pd.Series(np.nan, index=X.index)
+        for tr, va in splitter.split(X):
+            if y_clf.iloc[tr].nunique() < 2:
+                continue                                   # a fold with no unhealthy day cannot train a classifier
+            model = clone(pipe).fit(X.iloc[tr], y_clf.iloc[tr])
+            prob.iloc[va] = model.predict_proba(X.iloc[va])[:, 1]
+        oof[f"prob_{name}"] = prob
+        seen = prob.notna()
+        real = y_clf[seen]
+        rows = {}
+        for c in cutoffs:
+            flag = (prob[seen] >= c).astype(int)
+            tp = int(((flag == 1) & (real == 1)).sum())
+            rows[c] = {"recall": tp / int(real.sum()) if real.sum() else None,
+                       "precision": tp / int(flag.sum()) if flag.sum() else None,
+                       "n_flagged": int(flag.sum())}
+        out[name] = rows
+    return out, oof
 
 
 def write_error_worksheet(path, X, oof, model="persistence", n=20):
@@ -141,7 +191,7 @@ def _git_commit():
 
 # ------------------------------------------------------------------------- the run
 def run(daily, models_dir=MODELS_DIR, logs_dir=LOGS_DIR, version=0, model_name="persistence",
-        threshold=None, why="", save=False, echo=print, feature_set="base"):
+        threshold=None, why="", save=False, echo=print, feature_set="base", extra_models=False):
     thr = config.UNHEALTHY_THRESHOLD if threshold is None else float(threshold)
     models_dir, logs_dir = Path(models_dir), Path(logs_dir)
     logs_dir.mkdir(parents=True, exist_ok=True)
@@ -153,9 +203,9 @@ def run(daily, models_dir=MODELS_DIR, logs_dir=LOGS_DIR, version=0, model_name="
     X = X_all[features.FEATURE_SETS[feature_set]]
     if len(X) < MIN_ROWS:
         sys.exit(f"Only {len(X)} usable training days (need {MIN_ROWS}). Load more history first.")
-    pipes = candidate_pipelines()
-    if feature_set != "base":                  # features cannot change dummy or persistence
-        pipes = {k: v for k, v in pipes.items() if k in ("persistence", "linear_regression")}
+    pipes = candidate_pipelines(extra=extra_models)
+    if feature_set != "base":                  # features cannot change dummy
+        pipes = {k: v for k, v in pipes.items() if k != "dummy_median"}
     if model_name not in pipes:
         sys.exit(f"Unknown model '{model_name}'. Choose one of: {', '.join(pipes)}")
 
@@ -176,22 +226,51 @@ def run(daily, models_dir=MODELS_DIR, logs_dir=LOGS_DIR, version=0, model_name="
 
     # ---- experiment log (every run, good or bad)
     mae_best_ref = results["persistence"]["mae"]
+    beats = lambda n: ("Yes" if results[n]["mae"] < results["linear_regression"]["mae"]
+                       else "No - linear regression is better")
     notes = {"dummy_median": ("Reference point (always guess the median)", "Yes (reference)"),
              "persistence": ("The smart baseline to beat: tomorrow = today", "Yes (reference)"),
              "linear_regression": ("First course model, all features",
                                    "Yes" if results["linear_regression"]["mae"] < mae_best_ref
-                                   else "No - persistence is better")}
+                                   else "No - persistence is better"),
+             "knn": ("Course model: the 15 most similar past days (air + weather) vote on tomorrow", beats("knn")
+                     if "knn" in results else ""),
+             "decision_tree": ("Course model: can learn rules such as 'cold + calm + high PM2.5 today -> high tomorrow'",
+                               beats("decision_tree") if "decision_tree" in results else ""),
+             "hist_gradient_boosting": ("Gradient boosting (instructor allowed): many small trees, handles "
+                                        "non-linear effects and interactions",
+                                        beats("hist_gradient_boosting") if "hist_gradient_boosting" in results else "")}
     for name, r in results.items():
         rec = "n/a" if r["recall"] is None else f"{r['recall']:.2f}"
         pre = "n/a" if r["precision"] is None else f"{r['precision']:.2f}"
         reason, kept = notes[name]
         tag_set = "" if feature_set == "base" else f" [{feature_set}]"
         if feature_set != "base":
-            reason = FEATURE_SET_WHY[feature_set] if name == "linear_regression" else "Same reference, for comparison"
-            kept = "Decide: compare with base" if name == "linear_regression" else "Yes (reference)"
+            if name in ("persistence",):
+                reason, kept = "Same reference, for comparison", "Yes (reference)"
+            else:
+                reason = FEATURE_SET_WHY[feature_set]
+                kept = "Decide: compare with base"
         log_run(logs_dir / "experiment_log.csv", f"{name}{tag_set} ({N_SPLITS}-fold time CV, threshold {thr:g})",
                 why or reason, f"MAE {r['mae']:.2f} +/- {r['mae_std']:.2f}; recall {rec}; precision {pre}", kept)
 
+    clf_results = None
+    if extra_models:                                    # the yes/no flag (week 12)
+        clf_results, clf_oof = cv_classifier(X, y_clf, classifier_pipelines())
+        echo("\nFlag as a classifier. Cutoff = how sure the model must be before it raises the alarm "
+             "(lower cutoff = more alarms).")
+        echo(f"{'model':<22}{'cutoff':>7}{'recall':>9}{'precision':>11}{'alarms':>8}")
+        for name, rows in clf_results.items():
+            for c, r in rows.items():
+                echo(f"{name:<22}{c:>7.2f}{fmt(r['recall'])}{fmt(r['precision']):>11}{r['n_flagged']:>8}")
+            text = "; ".join(f"cutoff {c:g}: recall {'n/a' if r['recall'] is None else format(r['recall'], '.2f')}, "
+                             f"precision {'n/a' if r['precision'] is None else format(r['precision'], '.2f')}"
+                             for c, r in rows.items())
+            log_run(logs_dir / "experiment_log.csv", f"{name} classifier{'' if feature_set == 'base' else f' [{feature_set}]'} "
+                    f"({N_SPLITS}-fold time CV, threshold {thr:g})",
+                    why or "The flag as its own task: a probability lets us trade missed days against false alarms",
+                    text, "Decide: pick a cutoff in week 13")
+        clf_oof.to_csv(logs_dir / f"oof_clf_{feature_set}.csv", index_label="date")
     oof.to_csv(logs_dir / f"oof_{feature_set}.csv", index_label="date")
     echo(f"\nLogged to {logs_dir / 'experiment_log.csv'}.")
     if feature_set == "base":
@@ -201,7 +280,8 @@ def run(daily, models_dir=MODELS_DIR, logs_dir=LOGS_DIR, version=0, model_name="
     if results["linear_regression"]["mae"] >= mae_best_ref:
         echo("NOTE: persistence is at least as good as linear regression. That is allowed - report it honestly.")
 
-    summary = {"results": results, "n_rows": len(X), "threshold": thr, "feature_set": feature_set}
+    summary = {"results": results, "n_rows": len(X), "threshold": thr, "feature_set": feature_set,
+               "classifiers": clf_results}
     if not save:
         echo("\nNothing saved. Run with --save to write the model files.")
         return summary
@@ -262,6 +342,8 @@ def main():
     ap.add_argument("--save", action="store_true", help="write models/model_vN.joblib and .json")
     ap.add_argument("--feature-set", default="base", choices=list(features.FEATURE_SETS),
                     help="which inputs to use (week 11: base, trend, trend_weather)")
+    ap.add_argument("--week12", action="store_true",
+                    help="also run kNN, decision tree, gradient boosting and the flag classifiers")
     ap.add_argument("--all-sets", action="store_true", help="run every feature set one after another (no saving)")
     a = ap.parse_args()
     daily = load_daily(a.source)
@@ -270,10 +352,11 @@ def main():
             sys.exit("--all-sets cannot be combined with --save. Save one chosen set with --feature-set.")
         for fs in features.FEATURE_SETS:
             print(f"\n===== feature set: {fs} =====")
-            run(daily, version=a.version, model_name=a.model, threshold=a.threshold, why=a.why, feature_set=fs)
+            run(daily, version=a.version, model_name=a.model, threshold=a.threshold, why=a.why,
+                feature_set=fs, extra_models=a.week12)
         return
     run(daily, version=a.version, model_name=a.model, threshold=a.threshold, why=a.why,
-        save=a.save, feature_set=a.feature_set)
+        save=a.save, feature_set=a.feature_set, extra_models=a.week12)
 
 
 if __name__ == "__main__":
