@@ -23,3 +23,8 @@ Two different questions need two different URLs:
 ## Known limits of the posting guarantee
 - **Rare second message.** The post is marked as sent only after Telegram says yes. If the process dies in the few milliseconds between Telegram's yes and the database write, the next run posts the same forecast again. This cannot be removed completely without Telegram idempotency keys; delete the extra message by hand.
 - **"No forecast" followed by a forecast.** If the data were missing at 20:15 and came back at 20:45, the channel shows the honest "no forecast" message and then the real one. We prefer that to silence.
+
+## Second source says "skipped"
+- `skipped: AQICN_TOKEN is not set`: run `fly secrets set AQICN_TOKEN=...` (you type the token; it restarts the machine).
+- `skipped: AQICN request failed: ...`: AQICN is down or slow. Nothing to do; the forecast does not depend on it.
+- `skipped: this station reports no PM2.5`: AQICN changed the station. Tell A.

@@ -68,3 +68,9 @@ Only air-quality numbers, weather numbers, our forecasts and the real values. No
 
 ## After the course
     fly apps destroy smog-tashkent-b7k2     # stops all charges; also deletes the volume
+
+## Second data source (AQICN)
+- The scheduler calls `second_source.collect()` once an hour and writes one row to `AQICN_LOG_PATH` (`/data/aqicn_log.csv` on the volume, so it survives deploys). It is only for comparison with Open-Meteo, not an input of the forecast.
+- Secret on the server (type it yourself, never paste it into a chat, a file in git or a screenshot): `fly secrets set AQICN_TOKEN=<your token>` (this restarts the machine once; do it right before a deploy). Locally the token lives in `.env`.
+- Check: the page's "Service status" card shows `Second data source ... -> logged` within the first hour after a start. `skipped: AQICN_TOKEN is not set` means the secret is missing.
+- Backups: `python backup_db.py` downloads the AQICN log too. The log has no history anywhere else, so a lost volume would lose it for good.

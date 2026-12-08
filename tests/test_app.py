@@ -208,3 +208,45 @@ def test_status_endpoint_gives_503_on_a_problem_and_200_when_fine(monkeypatch):
         assert status == 503 and b"no forecast logged" in body
     finally:
         srv.shutdown()
+
+
+def test_second_source_never_takes_the_scheduler_down(monkeypatch):
+    import types
+    fake = types.ModuleType("second_source")
+
+    def no_token():
+        raise SystemExit("AQICN_TOKEN not found")            # what the real _token() does without a token
+    fake.collect = no_token
+    monkeypatch.setitem(sys.modules, "second_source", fake)
+    assert app.collect_second_source() == "skipped: AQICN_TOKEN is not set"
+    fake.collect = lambda: "logged"
+    assert app.collect_second_source() == "logged"
+
+    def boom():
+        raise ValueError("odd answer")
+    fake.collect = boom
+    assert app.collect_second_source() == "skipped: ValueError"
+
+
+def test_second_source_module_missing_is_not_fatal(monkeypatch):
+    monkeypatch.setitem(sys.modules, "second_source", None)   # makes "import second_source" raise ImportError
+    assert app.collect_second_source().startswith("skipped:")
+
+
+def test_scheduler_asks_the_second_source_once_an_hour_and_keeps_running(monkeypatch):
+    import threading
+    calls, stop = [], threading.Event()
+
+    def fake_second():
+        calls.append(1)
+        if len(calls) >= 2:
+            stop.set()
+        raise RuntimeError("a broken second source must not stop the loop")
+    monkeypatch.setattr(app, "SECOND_SOURCE_SECONDS", 0)       # "an hour" is 0 s here: due on every tick
+    monkeypatch.setattr(app, "STATE", {"last_evening": None, "last_nextday": None, "last_second_source": None})
+    t = threading.Thread(target=app.scheduler_loop, args=(stop,),
+                         kwargs={"tick": 0.01, "clock": lambda: pd.Timestamp("2026-12-06 12:00"),
+                                 "second": fake_second})
+    t.start()
+    t.join(timeout=5)
+    assert not t.is_alive() and len(calls) >= 2
