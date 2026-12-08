@@ -1,0 +1,54 @@
+{
+  "evaluated_at": "2026-12-08T17:36:40+05:00",
+  "version": "v1",
+  "n_days": 59,
+  "test_range": [
+    "2026-09-25",
+    "2026-11-22"
+  ],
+  "threshold": 25.0,
+  "n_unhealthy": 32,
+  "mae": 5.524122848225973,
+  "mae_persistence": 6.008898305084745,
+  "mae_dummy": 10.992725988700569,
+  "mae_ci95": [
+    4.517237104539999,
+    6.529068959383462
+  ],
+  "mae_minus_persistence_ci95": [
+    -1.5208754353520073,
+    0.24494050269123954
+  ],
+  "share_resamples_better_than_persistence": 0.8645,
+  "flag_from_number": {
+    "recall": 0.5,
+    "precision": 0.8888888888888888,
+    "caught": 16,
+    "missed": 16,
+    "false_alarms": 2,
+    "n_flagged": 18
+  },
+  "flag_persistence": {
+    "recall": 0.625,
+    "precision": 0.7407407407407407,
+    "caught": 20,
+    "missed": 12,
+    "false_alarms": 7,
+    "n_flagged": 27
+  },
+  "mae_by_month": {
+    "9": 4.147581291000147,
+    "10": 5.55784092896197,
+    "11": 5.852031431886838
+  },
+  "flag_final": {
+    "source": "classifier",
+    "cutoff": 0.4,
+    "recall": 0.78125,
+    "precision": 0.8064516129032258,
+    "caught": 25,
+    "missed": 7,
+    "false_alarms": 6,
+    "n_flagged": 31
+  }
+}
