@@ -52,4 +52,8 @@ Validation MAE of gradient boosting: 4.59 with 90 training days, 4.12 with 180, 
 AQICN (a real ground station) is logged every hour from week 12. After about a week we compare it with Open-Meteo (`compare_sources.py`). It is a data-quality check, not a training input (no history on the free plan).
 
 ## 8. What we release as v1
-[Week 13: the chosen model, its cutoff, the test score (opened once), and why.] Candidate: linear regression for the number and the balanced logistic classifier for the flag.
+- **Model:** linear regression for the number, balanced logistic regression for the flag, alarm at a probability of 0.4. Rule, fixed on the training data before the test: the highest cutoff that still catches at least 80% of unhealthy days (cross-validation: recall 0.82, precision 0.54).
+- **Test result (opened once, 59 days, 32 of them unhealthy):** MAE 5.52 µg/m³ (persistence 6.01, dummy 10.99). Flag: recall 0.78, precision 0.81; 25 unhealthy days caught, 7 missed, 6 false alarms. Persistence caught 20, missed 12, with 7 false alarms.
+- **Honest reading:** the flag is clearly better than persistence. The improvement in the number is uncertain: it is better in 86% of resamples, but the 95% range of the difference (−1.52 to +0.24) includes zero. The test period was much smokier than the training years (54% unhealthy days against 13%), so MAE is higher than in cross-validation and precision looks better than it will in a calmer period.
+- **Why this one:** the client loses more from a missed day than from a false alarm, so the flag model with a probability is the right tool. Linear regression ties with gradient boosting and is simpler, so we keep it.
+- **v2 ideas:** tomorrow's weather forecast as an input (wind and precipitation clean the air), retraining with the live days.

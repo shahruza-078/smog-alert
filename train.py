@@ -2,6 +2,8 @@
 
     python train.py                          # cross-validation, writes the experiment log
     python train.py --save                   # also saves models/model_v0.joblib + .json
+    python train.py --save --version 1 --model linear_regression --classifier logistic_balanced --cutoff 0.4
+                                             # week 13: the release model (number + flag), never overwrites
     python train.py --week12                 # week 12: also kNN, decision tree, gradient boosting, flag classifiers
     python train.py --all-sets               # week 11: compare feature sets (base, trend, trend_weather)
     python train.py --why "tried X"          # your reason goes into logs/experiment_log.csv
@@ -191,10 +193,21 @@ def _git_commit():
 
 # ------------------------------------------------------------------------- the run
 def run(daily, models_dir=MODELS_DIR, logs_dir=LOGS_DIR, version=0, model_name="persistence",
-        threshold=None, why="", save=False, echo=print, feature_set="base", extra_models=False):
+        threshold=None, why="", save=False, echo=print, feature_set="base", extra_models=False,
+        classifier_name=None, cutoff=None):
     thr = config.UNHEALTHY_THRESHOLD if threshold is None else float(threshold)
     models_dir, logs_dir = Path(models_dir), Path(logs_dir)
     logs_dir.mkdir(parents=True, exist_ok=True)
+    if classifier_name is not None:
+        if classifier_name not in classifier_pipelines():
+            sys.exit(f"Unknown classifier '{classifier_name}'. Choose one of: {', '.join(classifier_pipelines())}")
+        if cutoff is None or not 0 < float(cutoff) < 1:
+            sys.exit("A classifier needs --cutoff between 0 and 1 (how sure it must be to raise the alarm).")
+        extra_models = True
+    elif cutoff is not None:
+        sys.exit("--cutoff only makes sense together with --classifier.")
+    if model_name in ("knn", "decision_tree", "hist_gradient_boosting"):
+        extra_models = True
 
     if feature_set not in features.FEATURE_SETS:
         sys.exit(f"Unknown feature set '{feature_set}'. Choose one of: {', '.join(features.FEATURE_SETS)}")
@@ -293,7 +306,8 @@ def run(daily, models_dir=MODELS_DIR, logs_dir=LOGS_DIR, version=0, model_name="
     if jpath.exists() or mpath.exists():
         sys.exit(f"{jpath.name} already exists. A saved version never changes; use --version {version + 1}.")
     final = clone(pipes[model_name]).fit(X, y_reg)
-    bundle = {"regressor": final, "classifier": None, "features": list(X.columns),
+    final_clf = clone(classifier_pipelines()[classifier_name]).fit(X, y_clf) if classifier_name else None
+    bundle = {"regressor": final, "classifier": final_clf, "features": list(X.columns),
               "threshold": thr, "version": f"v{version}", "cutoff_hour": config.CUTOFF_HOUR}
     meta = {
         "version": f"v{version}",
@@ -307,7 +321,9 @@ def run(daily, models_dir=MODELS_DIR, logs_dir=LOGS_DIR, version=0, model_name="
         "cv_scores": {k: {m: _nan_to_none(v) for m, v in r.items()} for k, r in results.items()},
         "test_scores": None,                          # filled by release_eval.py, once, in week 13
         "unhealthy_threshold": thr,
-        "decision_probability_threshold": None,       # set when a classifier exists (week 12)
+        "classifier": classifier_name,
+        "decision_probability_threshold": float(cutoff) if classifier_name else None,
+        "classifier_cv": (clf_results or {}).get(classifier_name) if classifier_name else None,
         "feature_ranges": features.feature_ranges(X),
         "cutoff_hour": config.CUTOFF_HOUR,
         "min_hours_window": config.MIN_HOURS_WINDOW,
@@ -315,8 +331,10 @@ def run(daily, models_dir=MODELS_DIR, logs_dir=LOGS_DIR, version=0, model_name="
     joblib.dump(bundle, jpath)
     with open(mpath, "w", encoding="utf-8") as f:
         json.dump(meta, f, indent=2)
-    log_run(logs_dir / "experiment_log.csv", f"Saved {tag} ({model_name})",
-            "Baseline served by the app in week 11", f"CV MAE {results[model_name]['mae']:.2f}", "Yes")
+    what = f"Saved {tag} ({model_name}" + (f" + {classifier_name}, cutoff {float(cutoff):g})" if classifier_name else ")")
+    log_run(logs_dir / "experiment_log.csv", what,
+            why or ("Release candidate" if classifier_name else "Baseline served by the app in week 11"),
+            f"CV MAE {results[model_name]['mae']:.2f}", "Yes")
     echo(f"\nSaved {jpath} and {mpath}")
     summary["saved"] = [str(jpath), str(mpath)]
     return summary
@@ -342,6 +360,10 @@ def main():
     ap.add_argument("--save", action="store_true", help="write models/model_vN.joblib and .json")
     ap.add_argument("--feature-set", default="base", choices=list(features.FEATURE_SETS),
                     help="which inputs to use (week 11: base, trend, trend_weather)")
+    ap.add_argument("--classifier", default=None,
+                    help="also save a flag classifier in the model file (needs --cutoff), e.g. logistic_balanced")
+    ap.add_argument("--cutoff", type=float, default=None,
+                    help="probability at which the flag classifier raises the alarm, e.g. 0.4")
     ap.add_argument("--week12", action="store_true",
                     help="also run kNN, decision tree, gradient boosting and the flag classifiers")
     ap.add_argument("--all-sets", action="store_true", help="run every feature set one after another (no saving)")
@@ -356,7 +378,8 @@ def main():
                 feature_set=fs, extra_models=a.week12)
         return
     run(daily, version=a.version, model_name=a.model, threshold=a.threshold, why=a.why,
-        save=a.save, feature_set=a.feature_set, extra_models=a.week12)
+        save=a.save, feature_set=a.feature_set, extra_models=a.week12,
+        classifier_name=a.classifier, cutoff=a.cutoff)
 
 
 if __name__ == "__main__":
