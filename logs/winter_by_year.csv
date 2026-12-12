@@ -1,0 +1,5 @@
+period,days,persistence,linear_regression,adaboost,bagging,gradient_boosting,random_forest
+2023/24,91,5.42,4.92,5.88,5.31,6.09,5.22
+2024/25,90,7.95,6.41,6.86,6.45,6.98,6.39
+2025/26,90,6.87,5.58,5.56,5.43,5.05,5.47
+rest of year,854,3.68,3.01,3.2,2.94,2.98,2.96
