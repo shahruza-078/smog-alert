@@ -38,3 +38,8 @@
 37,2026-12-08 17:35,"logistic_balanced classifier (5-fold time CV, threshold 25)",The flag as its own task: a probability lets us trade missed days against false alarms,"cutoff 0.5: recall 0.79, precision 0.58; cutoff 0.4: recall 0.82, precision 0.54; cutoff 0.3: recall 0.85, precision 0.48; cutoff 0.2: recall 0.89, precision 0.41","Yes - cutoff 0.4 chosen, released in v1"
 38,2026-12-08 17:35,"Saved model_v1 (linear_regression + logistic_balanced, cutoff 0.4)",Release candidate,CV MAE 3.64,Yes
 39,2026-12-08 17:36,"TEST SET, once: v1",Release evaluation (opened one time),"test MAE 5.52 (persistence 6.01); flag recall 0.78, precision 0.81",Final
+40,2026-12-12 15:26,"adaboost (5-fold time CV, threshold 25)",Instructor asked: boosting with reweighted shallow trees,MAE 3.90 +/- 0.88; recall 0.57; precision 0.65,No - linear regression is better or the same
+41,2026-12-12 15:26,"bagging (5-fold time CV, threshold 25)","Instructor asked: many trees on random resamples, averaged",MAE 3.61 +/- 0.85; recall 0.61; precision 0.72,No - linear regression is better or the same
+42,2026-12-12 15:26,"gradient_boosting (5-fold time CV, threshold 25)",Instructor asked: trees added one by one to fix the last errors,MAE 3.71 +/- 0.93; recall 0.60; precision 0.62,No - linear regression is better or the same
+43,2026-12-12 15:26,"random_forest (5-fold time CV, threshold 25)",Instructor asked: bagging plus random feature choice at each split,MAE 3.62 +/- 0.84; recall 0.61; precision 0.72,No - linear regression is better or the same
+44,2026-12-12 15:26,Winter-by-year check,Instructor asked: how were past winters?,"linear regression MAE: winters 5.64, rest of year 3.01 (3 winters)",Info
