@@ -57,3 +57,11 @@ AQICN (a real ground station) is logged every hour from week 12. After about a w
 - **Honest reading:** the flag is clearly better than persistence. The improvement in the number is uncertain: it is better in 86% of resamples, but the 95% range of the difference (−1.52 to +0.24) includes zero. The test period was much smokier than the training years (54% unhealthy days against 13%), so MAE is higher than in cross-validation and precision looks better than it will in a calmer period.
 - **Why this one:** the client loses more from a missed day than from a false alarm, so the flag model with a probability is the right tool. Linear regression ties with gradient boosting and is simpler, so we keep it.
 - **v2 ideas:** tomorrow's weather forecast as an input (wind and precipitation clean the air), retraining with the live days.
+
+## 9. Update after release (17 December 2026)
+- **Ensembles (instructor's list):** bagging 3.61, random forest 3.62, linear regression 3.64, gradient boosting 3.71, AdaBoost 3.90 (cross-validation MAE). Differences are smaller than the spread between folds (about 0.8), so none replaces v1.
+- **Past winters:** error is about twice as high from December to February in every winter (linear regression 4.92, 6.41, 5.58 against 3.01 for the rest of the year). The model beats persistence in all three winters.
+- **Tomorrow's weather (tried, upper bound):** with true tomorrow weather, MAE 3.52 against 3.64, flag recall 0.87 against 0.82, precision 0.51 against 0.54. Inside the fold spread, so v1 stays. A v2 needs real day-ahead forecasts collected live.
+- **Live check, v0 (12 days):** average error 11.7 µg/m³, worst 29.8, on smoggy, fast-changing days. Too few days to judge v1 yet.
+- **Second source (111 hours, AQICN station):** MAE 11.7, average +2.1, correlation 0.58, same healthy/unhealthy answer in 68% of hours. The 2024 conversion table gives the same picture.
+- **Decision:** v1 stays. `promote.py` records any future change and can roll it back.
