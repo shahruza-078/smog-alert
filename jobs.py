@@ -67,6 +67,10 @@ def format_no_forecast(rec: dict) -> str:
 
 
 # ----------------------------------------------------------------------------- jobs
+class InputProblem(ValueError):
+    """The data arrived but failed input_checks (impossible, stuck or stale values)."""
+
+
 def evening_job(now=None, *, fetch=data_sources.fetch_hourly, to_daily=data_sources.hourly_to_daily,
                 predict_fn=None, send=telegram_client.send_or_dry_run) -> dict:
     """Update the data, forecast tomorrow, log it, post it. Returns a short summary dict."""
@@ -83,15 +87,20 @@ def evening_job(now=None, *, fetch=data_sources.fetch_hourly, to_daily=data_sour
         hourly = fetch(today - pd.Timedelta(days=LOOKBACK_DAYS), today)
         db.upsert_daily(to_daily(hourly))
         window = db.get_daily(today - pd.Timedelta(days=LOOKBACK_DAYS), today)
+        problems = input_checks.check_hourly(hourly, today)
         if len(window):
-            problems = input_checks.check_row(window.iloc[-1])
-            if problems:
-                raise ValueError("input check failed")
+            problems += input_checks.check_row(window.iloc[-1])
+        if problems:
+            raise InputProblem("; ".join(problems))
         if predict_fn is None:                      # imported here: predict.py is written by A
             import predict
             bundle = predict.load_model(os.getenv("MODEL_VERSION") or None)
             predict_fn = lambda daily: predict.predict_tomorrow(daily, bundle)
         rec = dict(predict_fn(window))
+    except InputProblem as exc:                     # data arrived but looks broken, stuck or stale
+        log.error("evening job refused the input: %s", exc)
+        rec = {"status": "no_forecast", "model_version": "none",
+               "reason": "the latest air-quality data looked broken or out of date"}
     except Exception as exc:                        # API down, model missing, ...
         log.error("evening job could not make a forecast: %s", type(exc).__name__)
         rec = {"status": "no_forecast", "model_version": "none",

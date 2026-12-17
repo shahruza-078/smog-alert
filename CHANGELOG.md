@@ -1,6 +1,11 @@
 # Changelog
 
 ## Unreleased
+- Input check for stuck or stale data: 6 identical PM2.5 hours in a row, or no hour after 17:00, gives "no forecast" (thresholds measured on 3 years of data).
+- Public page and `/api/latest` show the chance of an unhealthy day (`chance_unhealthy`); the post and the page say "likely ... 25 or more" instead of "above 25".
+- Ground-station check on the page: Open-Meteo against the AQICN station, day by day.
+- Rate limiting: 120 requests per minute per address (429), memory only, `/health` exempt.
+- Experiment: tomorrow's weather as an input (`weather_forecast_experiment.py`, upper bound); not released.
 - Week 14: ensembles (AdaBoost, bagging, random forest, gradient boosting) and a winter-by-year check. None beats v1 clearly, so no v2.
 
 ## v1 (2026-12-12)

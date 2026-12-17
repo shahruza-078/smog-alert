@@ -26,8 +26,10 @@ Why live is worse than offline:
 ## Inputs unlike the training data
 - `input_checks.py` refused no value and no Open-Meteo hours were missing so far: 0 "no forecast" days.
 - Live PM2.5 is far above the training average: the real values from 1 to 16 December average about 28 µg/m³, above the warning level. The test period showed the same shift (54% unhealthy days).
-- Known blind spot: a stale but plausible Open-Meteo value is not detected.
+- Stuck or stale feeds: refused since 2026-12-17 (`input_checks.check_hourly`; 6 identical hours in a row, or no hour after 17:00). Thresholds come from 3 years of real data (longest identical run 4 hours).
+- Ground station: the public page compares Open-Meteo with the AQICN station day by day (agreement on the warning level and the average difference).
 
 ## The v2 decision
 - Candidates in week 14 (cross-validation, same folds): bagging 3.61, random forest 3.62, linear regression (v1) 3.64, gradient boosting 3.71, AdaBoost 3.90. The differences are far below the spread between folds (about 0.8), and recall is lower than v1's (0.57 to 0.61 against 0.64).
-- Promoted: **v1 stays**. No v2 is released: none of the candidates beats v1 clearly, and the test set cannot be opened a second time. Next candidate: tomorrow's weather forecast as an input.
+- Tomorrow's weather as an input (`weather_forecast_experiment.py`, 2026-12-17, same CV): linear regression 3.64 -> 3.52, gradient boosting 3.65 -> 3.44; winter 5.63 -> 5.38; flag recall 0.82 -> 0.87 (precision 0.54 -> 0.51). This is an upper bound: the archived "forecast" is close to the real weather, because true day-ahead forecasts are only archived from 2024.
+- Promoted: **v1 stays**. No v2 is released: the ensembles do not beat v1 clearly, the weather gain is an upper bound inside the fold spread, and the test set cannot be opened a second time. Next step for a v2: collect true day-ahead forecasts every evening (from the forecast API at 20:00) and compare v1 and v2 on the same live days.

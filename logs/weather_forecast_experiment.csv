@@ -1,0 +1,5 @@
+model,features,rows,mae,mae_std,mae_winter,mae_rest,number_recall,flag_recall_0.4,flag_precision_0.4
+linear_regression,v1 features,1355,3.64,0.758,5.633,3.007,0.644,0.819,0.545
+gradient_boosting,v1 features,1355,3.652,0.827,5.739,2.99,0.624,0.819,0.545
+linear_regression,v1 features + tomorrow's weather,1355,3.518,0.847,5.395,2.922,0.718,0.866,0.514
+gradient_boosting,v1 features + tomorrow's weather,1355,3.443,0.797,5.384,2.827,0.718,0.866,0.514

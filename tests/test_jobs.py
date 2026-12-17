@@ -27,7 +27,8 @@ def temp_database(tmp_path, monkeypatch):
 def fake_fetch(start, end):
     """Hourly data up to 20:00 of 'now' (like the real API in the evening)."""
     times = pd.date_range(pd.Timestamp(start), pd.Timestamp("2026-11-25 20:00"), freq="h")
-    return pd.DataFrame({"time": times, "pm2_5": 30.0, "temperature_2m": 5.0,
+    pm = [29.5 if i % 2 else 30.5 for i in range(len(times))]  # a real feed never repeats for hours; daily mean stays 30
+    return pd.DataFrame({"time": times, "pm2_5": pm, "temperature_2m": 5.0,
                          "relative_humidity_2m": 60.0, "wind_speed_10m": 3.0,
                          "surface_pressure": 950.0, "precipitation": 0.0})
 

@@ -64,7 +64,8 @@ Server: Fly.io (one machine, region fra, volume `smogdata` at `/data`). Secrets 
 
 - Biggest error source: sudden winter smog jumps and weather changes the model cannot see (8 of the 20 worst days are rare events; winter error is about twice the rest of the year, every year). The data itself was clean.
 - Change that helped most: a separate probability model for the unhealthy-day flag with a cutoff chosen for the client (recall 0.64 to 0.82 in cross-validation, 0.62 to 0.78 on the test set against persistence).
-- Main limitation: forecasts reuse today's air as the main signal, so sudden winter changes are missed; live results come from only a few days so far.
+- What would help next: tomorrow's weather. Tested on the same cross-validation as an upper bound (`weather_forecast_experiment.py`): MAE 3.64 -> 3.44 with gradient boosting, flag recall 0.82 -> 0.87. Not released: it needs true day-ahead forecasts collected live.
+- Main limitation: forecasts reuse today's air as the main signal, so sudden winter changes are missed; PM2.5 is modelled, so the page compares it with a real ground station (AQICN).
 
 ## Team
 
@@ -92,8 +93,9 @@ Server: Fly.io (one machine, region fra, volume `smogdata` at `/data`). Secrets 
 | `db.py` | B | SQLite: `daily_data` and `predictions`, no duplicate rows |
 | `jobs.py` | B | evening job (forecast and post) and next-day job (fill in the real value) |
 | `telegram_client.py` | B | posting to the channel with retries, `DRY_RUN` mode, token never logged |
-| `input_checks.py` | B | refuses impossible input values, the bot then says "no forecast" |
-| `app.py` | B | public page with accuracy and status, `/health`, the daily schedule |
+| `input_checks.py` | B | refuses impossible, stuck or stale input, the bot then says "no forecast" |
+| `weather_forecast_experiment.py` | B | week 15 experiment: tomorrow's weather as an input (upper bound), data in `data/daily_with_nextday_weather.csv.gz` |
+| `app.py` | B | public page with accuracy, chance of an unhealthy day, ground-station check and status; `/health`, `/status`, `/api/latest`; rate limiting; the daily schedule |
 | `Dockerfile`, `fly.toml` | B | image and Fly.io settings (one machine, volume `/data`) |
 | `tests/test_db.py`, `tests/test_jobs.py`, `tests/test_app.py`, `tests/test_input_checks.py` | B | service tests (no internet needed) |
 | `docs/hosting_plan.md`, `docs/deployment.md`, `docs/runbook.md` | B | hosting comparison, deploy, rollback, backup, restart test, incident runbook |
