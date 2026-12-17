@@ -223,3 +223,9 @@ def test_message_states_the_typical_error_only_when_there_is_enough_evidence():
     assert "Typical error" not in jobs.format_forecast(rec)
     assert "Typical error so far: about \u00b114" in jobs.format_forecast(rec, typical=13.8)
     assert jobs.typical_error() is None                          # empty log: no number invented
+
+def test_flag_from_probability_never_claims_above_the_threshold():
+    # 17 Dec 2026: number 23 but chance 85%; the post must not say 'above 25' next to 23
+    rec = dict(ok_predictor(None), pred_pm25=23.2, is_unhealthy=True, prob_unhealthy=0.85)
+    text = jobs.format_forecast(rec)
+    assert "UNHEALTHY" in text and "85%" in text and "above" not in text

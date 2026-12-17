@@ -50,7 +50,7 @@ def format_forecast(rec: dict, typical=None) -> str:
     if rec.get("prob_unhealthy") is not None:
         lines.append(f"Chance of an unhealthy day: {rec['prob_unhealthy']:.0%}")
     if rec.get("is_unhealthy"):
-        lines.append(f"\u26a0\ufe0f UNHEALTHY day expected (above {threshold:.0f} \u00b5g/m\u00b3). "
+        lines.append(f"\u26a0\ufe0f UNHEALTHY day likely (daily mean of {threshold:.0f} \u00b5g/m\u00b3 or more). "
                      "Consider moving outdoor lessons indoors.")
     else:
         lines.append(f"\u2705 Below the warning level ({threshold:.0f} \u00b5g/m\u00b3).")
