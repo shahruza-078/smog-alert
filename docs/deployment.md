@@ -10,7 +10,7 @@ A stranger should be able to run, deploy, restart and roll back this service fro
 | Server | Fly.io, one machine (shared-cpu-1x, 512 MB), region `fra`, app `smog-tashkent-b7k2`; HTTPS included; Fly restarts it after a crash (health check on `/health`) |
 | Program | `python app.py` = public page + scheduler: evening forecast after 20:15 Tashkent time (retry every 30 min until 23:30), next-day real values after 07:05 |
 | Database | SQLite file `/data/smog.db` on the Fly volume `smogdata`. Restarts and deploys do not touch it |
-| Model | files in `models/` inside the image (`model_v0.joblib` + `.json`); the newest is used unless `MODEL_VERSION` pins one |
+| Model | files in `models/` inside the image (`model_v0` and `model_v1`, `.joblib` + `.json`); v1 is served since 2026-12-12; the newest is used unless `MODEL_VERSION` pins one |
 | Secrets | Fly secrets (`fly secrets set`), never in git; locally in `.env` (git-ignored, template in `.env.example`) |
 
 ## Environment variables
@@ -54,7 +54,7 @@ A stranger should be able to run, deploy, restart and roll back this service fro
 | Date | What we did | Result |
 |---|---|---|
 | Week 11 (end of Nov 2026) | restart and a second deploy right after a forecast was posted | page and `/health` came back, no duplicate post, database rows unchanged |
-| 2026-12-05 | deploy of the hardened server at 22:39, after the 20:15 post | `/api/latest` and the page answer; [B: confirm no second post in the channel and add a screenshot] |
+| 2026-12-05 | deploy of the hardened server at 22:39, after the 20:15 post | `/api/latest` and the page answer; the channel has one post for that evening (no second post), checked on 2026-12-17 |
 
 ## Backup of the database (weekly, and before any deploy that changes the schema)
     python backup_db.py          # saves backups/smog-YYYY-MM-DD.db (folder is git-ignored)

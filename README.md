@@ -13,9 +13,12 @@ Offline (time-ordered cross-validation on training data only, unhealthy = 25 µg
 |---|---|---|---|
 | Dummy (median) | 6.17 | 0.00 | n/a |
 | Smart baseline: tomorrow = today (released as v0) | 4.42 | 0.52 | 0.62 |
-| Linear regression | 3.64 | 0.64 | 0.66 |
+| Linear regression (released as v1, number) | 3.64 | 0.64 | 0.66 |
+| Logistic regression, balanced, cutoff 0.4 (v1, flag) | | 0.82 | 0.54 |
 
-Live: the public page compares every posted forecast with the real value of the next day. In the first days (winter, only a few days checked) the live error is much larger than the offline one; we explain this in the report. Current numbers are always on the live page.
+Test set (59 days, 2026-09-25 to 2026-11-22, opened once on 2026-12-08, `logs/release_eval_v1.json`): v1 MAE 5.52 µg/m³ (persistence 6.01, dummy 10.99); flag recall 0.78, precision 0.81 (25 of 32 unhealthy days caught, 6 false alarms).
+
+Live (model v1 since 2026-12-12; 17 checked days by 2026-12-17): MAE 11.0 µg/m³ against 11.8 for "tomorrow = today" on the same information; 8 of 11 unhealthy days caught, 3 false alarms. All live days are in December, the hardest month (see `logs/winter_by_year.csv`). Current numbers are always on the live page.
 
 ## Architecture
 
@@ -23,7 +26,7 @@ Live: the public page compares every posted forecast with the real value of the 
 flowchart LR
     OM[Open-Meteo API] --> DS[data_sources.py]
     DS --> DB[(SQLite on Fly volume)]
-    TR[train.py] --> REG[models/ model_v0 ...]
+    TR[train.py] --> REG[models/ model_v0, model_v1]
     DB --> EV[evening job]
     REG --> EV
     EV --> LOG[predictions log in DB]
@@ -59,8 +62,8 @@ Server: Fly.io (one machine, region fra, volume `smogdata` at `/data`). Secrets 
 
 ## What we learned
 
-- Biggest error source: [A and B to fill after error analysis, week 13].
-- Change that helped most: [fill after the data fix and model change].
+- Biggest error source: sudden winter smog jumps and weather changes the model cannot see (8 of the 20 worst days are rare events; winter error is about twice the rest of the year, every year). The data itself was clean.
+- Change that helped most: a separate probability model for the unhealthy-day flag with a cutoff chosen for the client (recall 0.64 to 0.82 in cross-validation, 0.62 to 0.78 on the test set against persistence).
 - Main limitation: forecasts reuse today's air as the main signal, so sudden winter changes are missed; live results come from only a few days so far.
 
 ## Team
@@ -77,7 +80,7 @@ Server: Fly.io (one machine, region fra, volume `smogdata` at `/data`). Secrets 
 | `data_sources.py` | A | download, hourly to daily table, `load_train()` |
 | `features.py` | A | model inputs (lags, rolling means, season) and next-day targets |
 | `ml/baselines.py` | A | `PersistenceRegressor` (tomorrow = today) |
-| `train.py` | A | time-ordered CV of the baselines, experiment log, saves model v0 |
+| `train.py` | A | time-ordered CV of the models, experiment log, saves a model version (v0, v1) |
 | `error_analysis.py` | A | week 11: error structure, worst-20 worksheet with suggested causes, k-means regimes |
 | `check_same_answer.py` | A | replays logged forecasts and compares with what the bot logged |
 | `predict.py` | A | `load_model()` and `predict_tomorrow()`, called by B's jobs |
@@ -96,7 +99,7 @@ Server: Fly.io (one machine, region fra, volume `smogdata` at `/data`). Secrets 
 | `docs/hosting_plan.md`, `docs/deployment.md`, `docs/runbook.md` | B | hosting comparison, deploy, rollback, backup, restart test, incident runbook |
 | `docs/model_card.md`, `docs/release_checklist.md`, `docs/monitoring_report.md`, `docs/swap_and_break.md` | A + B | handbook templates: model card, release checklist, week 14 monitoring report, swap-and-break report |
 
-Coming later: `promote.py`, `release_eval.py` (A).
+Release tools: `release_eval.py` (opens the test set once, A), `ensemble_compare.py` (week 14 ensembles and winter-by-year check, A). Release v1 is tagged `v1`; steps in [`docs/release_v1.md`](docs/release_v1.md), model details in [`docs/model_card.md`](docs/model_card.md).
 
 ## How the service runs (B)
 
