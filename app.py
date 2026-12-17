@@ -83,6 +83,27 @@ def _typical_line() -> str:
             "A forecast near the warning level can land on either side.</p>")
 
 
+def _alarm_cutoff(version):
+    """The probability from which the model raises the warning (model_vN.json), or None."""
+    try:
+        meta = json.loads((config.ROOT / "models" / f"model_{version}.json").read_text(encoding="utf-8"))
+        cut = meta.get("decision_probability_threshold")
+        return None if cut is None else float(cut)
+    except (OSError, ValueError, TypeError):
+        return None
+
+
+def _chance_line(r) -> str:
+    chance = _chance(r)
+    if chance is None:
+        return ""
+    cut = _alarm_cutoff(str(r["model_version"]))
+    why = (f" The warning is given from {cut:.0%}, because a missed smoggy day costs more than a lesson "
+           "moved indoors." if cut is not None else "")
+    return (f"<p class='meta'>Chance of an unhealthy day (daily mean of {config.UNHEALTHY_THRESHOLD:.0f} "
+            f"&micro;g/m&sup3; or more): <b>{chance:.0%}</b>.{why}</p>")
+
+
 def latest_json() -> dict:
     """Machine-readable copy of the newest posted forecast (public numbers only)."""
     preds = db.get_predictions()
@@ -92,9 +113,48 @@ def latest_json() -> dict:
     r = ok.iloc[0]
     real = None if pd.isna(r["label"]) else float(r["label"])
     return {"forecast": {"target_date": str(r["target_date"]), "pm25": round(float(r["prediction"]), 1),
-                         "unhealthy": bool(r["is_unhealthy"] == 1), "model_version": str(r["model_version"]),
-                         "real_pm25": real},
+                         "unhealthy": bool(r["is_unhealthy"] == 1), "chance_unhealthy": _chance(r),
+                         "model_version": str(r["model_version"]), "real_pm25": real},
             "unhealthy_threshold": config.UNHEALTHY_THRESHOLD, "unit": "ug/m3"}
+
+
+def _chance(r):
+    """Probability of an unhealthy day from the flag model (None for v0, which has no flag model)."""
+    p = r.get("prob_unhealthy") if hasattr(r, "get") else None
+    return None if p is None or pd.isna(p) else round(float(p), 2)
+
+
+# ----------------------------------------------------------------------------- ground station
+STATION_MIN_READINGS = 8          # a day needs this many hourly station readings to be compared
+
+
+def station_check(days=14) -> dict:
+    """Open-Meteo (modelled, what we forecast) against the AQICN ground station, day by day.
+
+    Only for the page: the station is not used by the model. Days need STATION_MIN_READINGS
+    readings and a complete Open-Meteo day. Never raises: no log or no overlap gives n=0."""
+    try:
+        import second_source
+        log_df = second_source.read_log()
+        if log_df.empty:
+            return {"n": 0}
+        st = log_df.dropna(subset=["pm25_ugm3"]).copy()
+        st["date"] = pd.to_datetime(st["observed_at"]).dt.normalize()
+        per_day = st.groupby("date")["pm25_ugm3"].agg(["mean", "count"])
+        per_day = per_day[per_day["count"] >= STATION_MIN_READINGS]
+        daily = db.get_daily()
+        model = daily[daily["target_ok"] == 1].assign(date=lambda d: pd.to_datetime(d["date"])).set_index("date")["pm25_full"]
+        both = per_day.join(model.rename("model"), how="inner").dropna().sort_index().tail(days)
+        if both.empty:
+            return {"n": 0}
+        thr = config.UNHEALTHY_THRESHOLD
+        agree = ((both["mean"] >= thr) == (both["model"] >= thr)).sum()
+        return {"n": int(len(both)), "agree": int(agree), "bias": float((both["mean"] - both["model"]).mean()),
+                "rows": [(d.strftime("%Y-%m-%d"), float(r["mean"]), float(r["model"]), int(r["count"]))
+                         for d, r in both.iloc[::-1].iterrows()]}
+    except Exception as exc:
+        log.error("station check failed: %s", type(exc).__name__)
+        return {"n": 0}
 
 
 def chart_svg(rows: pd.DataFrame) -> str:
@@ -193,7 +253,8 @@ def render_page() -> str:
             f"<section class='card hero {'bad' if bad else 'ok'}'><p class='when'>Forecast for "
             f"<b>{e(str(r['target_date']))}</b></p>"
             f"<div class='big'>{r['prediction']:.0f}<small>&micro;g/m&sup3;</small></div>"
-            f"<span class='badge'>{'Unhealthy day expected' if bad else 'Looks fine'}</span>"
+            f"<span class='badge'>{'Unhealthy day likely' if bad else 'Looks fine'}</span>"
+            f"{_chance_line(r)}"
             f"<p class='advice'>{advice}</p>"
             f"{_typical_line()}"
             f"<p class='meta'>Warning level {config.UNHEALTHY_THRESHOLD:.0f} &micro;g/m&sup3; &middot; "
@@ -232,6 +293,22 @@ def render_page() -> str:
                      f"<td>{e(str(r['status']))}</td><td>{e(str(r['model_version']))}</td></tr>")
     parts.append("</table></div>")
 
+    sc = station_check()
+    parts.append("<h2>Check against a ground station</h2><div class='card'>")
+    if sc["n"] == 0:
+        parts.append("<p style='margin:0'>Our numbers are modelled by Open-Meteo for the grid cell around Tashkent. "
+                     "We log a real station (AQICN, Tashkent Chilanzar) every hour to check them; "
+                     "the comparison appears once full days are collected.</p></div>")
+    else:
+        parts.append(f"<p style='margin-top:0'>Open-Meteo (what we forecast) against the real station AQICN "
+                     f"Tashkent Chilanzar, last {sc['n']} day(s): both sides of the warning level agree on "
+                     f"<b>{sc['agree']} of {sc['n']}</b> days; the station reads {sc['bias']:+.1f} &micro;g/m&sup3; "
+                     "on average. One station is not a city average, so some difference is expected.</p>"
+                     "<div class='tablewrap'><table><tr><th>day</th><th>station</th><th>Open-Meteo</th><th>readings</th></tr>")
+        for day, station, model_value, count in sc["rows"]:
+            parts.append(f"<tr><td>{day}</td><td>{station:.0f}</td><td>{model_value:.0f}</td><td>{count}</td></tr>")
+        parts.append("</table></div></div>")
+
     parts.append("<h2>Service status</h2>")
     posted = preds[preds["posted_at"].notna()]
     labeled = preds[preds["label_time"].notna()]
@@ -247,7 +324,9 @@ def render_page() -> str:
 
     parts.append("<h2>What we store</h2><div class='card'><p style='margin:0'>This service stores only air-quality "
                  "and weather numbers, our forecasts and the real values. We do not collect or store anything about "
-                 "channel subscribers. Telegram does not tell us who reads the channel.</p></div>")
+                 "channel subscribers. Telegram does not tell us who reads the channel. To stop floods of requests, "
+                 "the server counts page loads per network address for one minute, in memory only; addresses are "
+                 "never written to disk or logged.</p></div>")
     parts.append("<footer>Forecasts are not medical advice. PM2.5 is modelled data for the grid cell around "
                  "Tashkent, not a ground sensor. Channel: "
                  "<a href='https://t.me/tashkent_smog_alert'>t.me/tashkent_smog_alert</a> &middot; "
@@ -260,6 +339,35 @@ def render_page() -> str:
             "<link rel=icon href=\"data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E"
             "%3Ccircle cx='8' cy='8' r='7' fill='%230969DA'/%3E%3C/svg%3E\"><style>" + CSS + "</style><body><main>" + "".join(parts)
             + "</main></body></html>")
+
+
+# ----------------------------------------------------------------------------- rate limit
+class RateLimiter:
+    """At most `limit` requests per `window` seconds per network address. Memory only, nothing logged.
+
+    Fly's proxy puts the visitor's address in the Fly-Client-IP header; locally the socket address
+    is used. /health is never limited (Fly's own checks must always get through)."""
+
+    def __init__(self, limit=120, window=60.0, max_keys=10000, clock=time.monotonic):
+        self.limit, self.window, self.max_keys, self.clock = limit, window, max_keys, clock
+        self.hits = {}
+        self.lock = threading.Lock()
+
+    def allow(self, key) -> bool:
+        now = self.clock()
+        with self.lock:
+            if len(self.hits) >= self.max_keys:               # forget old addresses, never grow without bound
+                self.hits = {k: v for k, v in self.hits.items() if v and now - v[-1] < self.window}
+            recent = [t for t in self.hits.get(key, []) if now - t < self.window]
+            if len(recent) >= self.limit:
+                self.hits[key] = recent
+                return False
+            recent.append(now)
+            self.hits[key] = recent
+            return True
+
+
+LIMITER = RateLimiter()
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -277,6 +385,16 @@ class Handler(BaseHTTPRequestHandler):
     def _respond(self, send_body=True):
         path = urlsplit(self.path).path    # "/?utm_source=x" is still the page; the query is ignored
         status = 200
+        client = self.headers.get("Fly-Client-IP") or self.client_address[0]
+        if path != "/health" and not LIMITER.allow(client):
+            self.send_response(429)
+            self.send_header("Retry-After", str(int(LIMITER.window)))
+            self.send_header("Content-Type", "text/plain")
+            self.send_header("Content-Length", "17")
+            self.end_headers()
+            if send_body:
+                self.wfile.write(b"too many requests")
+            return
         try:
             if path == "/health":
                 db.init_db()

@@ -27,7 +27,8 @@ def temp_database(tmp_path, monkeypatch):
 def fake_fetch(start, end):
     """Hourly data up to 20:00 of 'now' (like the real API in the evening)."""
     times = pd.date_range(pd.Timestamp(start), pd.Timestamp("2026-11-25 20:00"), freq="h")
-    return pd.DataFrame({"time": times, "pm2_5": 30.0, "temperature_2m": 5.0,
+    pm = [29.5 if i % 2 else 30.5 for i in range(len(times))]  # a real feed never repeats for hours; daily mean stays 30
+    return pd.DataFrame({"time": times, "pm2_5": pm, "temperature_2m": 5.0,
                          "relative_humidity_2m": 60.0, "wind_speed_10m": 3.0,
                          "surface_pressure": 950.0, "precipitation": 0.0})
 
@@ -223,3 +224,9 @@ def test_message_states_the_typical_error_only_when_there_is_enough_evidence():
     assert "Typical error" not in jobs.format_forecast(rec)
     assert "Typical error so far: about \u00b114" in jobs.format_forecast(rec, typical=13.8)
     assert jobs.typical_error() is None                          # empty log: no number invented
+
+def test_flag_from_probability_never_claims_above_the_threshold():
+    # 17 Dec 2026: number 23 but chance 85%; the post must not say 'above 25' next to 23
+    rec = dict(ok_predictor(None), pred_pm25=23.2, is_unhealthy=True, prob_unhealthy=0.85)
+    text = jobs.format_forecast(rec)
+    assert "UNHEALTHY" in text and "85%" in text and "above" not in text
