@@ -1,0 +1,6 @@
+period,days,persistence,linear_regression
+December 2023,31,5.858,6.249
+December 2024,31,9.65,8.235
+December 2025,31,8.593,6.727
+all other months,1032,4.091,3.33
+December 2026 (live),,11.8,11.0
